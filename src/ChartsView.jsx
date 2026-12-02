@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { C, MINCHO, MONO, T, JP, S } from "./theme.js";
-import { CHARTS, GROUPS, cell, chartItems, read } from "./charts.js";
+import { CHARTS, GAP, GROUPS, cell, chartItems, read } from "./charts.js";
 import { speak } from "./speech.js";
 import Say from "./Say.jsx";
 import ChartQuiz from "./ChartQuiz.jsx";
@@ -106,6 +106,9 @@ function GridChart({ cols, rows, audio }) {
                 <span className="kd-micro" style={{ marginLeft: S[2] }}>{r.gloss}</span>
               </th>
               {r.cells.map((raw, i) => {
+                /* A hole in the grid, left blank: the 五十音 has no やぃ and no
+                   わぅ, and a dash in the cell would read as a reading. */
+                if (raw === GAP) return <td key={cols[i]} style={CELL} />;
                 const { ja, kana, irr } = cell(raw);
                 return (
                   <td key={cols[i]} style={{ ...CELL, whiteSpace: "nowrap", padding: audio ? 0 : undefined }}>

@@ -139,11 +139,13 @@ test/           the regression suite. Its "module wiring" group statically
 - **Kana IME** in the answer field: type `itte`, get いって.
 - **Audio** via Web Speech, reading the kana.
 - **Export / import** the deck as JSON.
-- **Charts** — the closed sets you look up rather than drill, grouped into four
-  tabs: time, counting, asking, people. Twelve tables, and the reading that
-  breaks its own chart's pattern is marked in place rather than in a footnote —
-  ついたち, よじ, さんがい, おにいさん. Romaji is derived from the kana by the same
-  transliterator the deck uses, so a chart cannot drift from a card.
+- **Charts** — the closed sets you look up rather than drill, grouped into
+  seven tabs: kana, time, counting, asking, people, directions, verbs.
+  Twenty-nine tables, opening with both syllabaries and their 拗音, and the
+  reading that breaks its own chart's pattern is marked in place rather than in
+  a footnote — を, しゃ, ついたち, よじ, さんがい, おにいさん, 買わない. Romaji is
+  derived from the kana by the same transliterator the deck uses, so a chart
+  cannot drift from a card.
 - **Progress** — every answer is recorded per (word, form) and rolled up along
   the *grammar*: "ぬ・ぶ・む → んで, 41%" is a diagnosis a flashcard app cannot
   produce, because it needs to know those three verbs share one rule. Results

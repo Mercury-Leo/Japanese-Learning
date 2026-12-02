@@ -13,7 +13,106 @@ import { romaji, shuffle } from "./engine.js";
    chart cannot drift from a card.
 
    A chart with `cols` renders as a matrix; everything else renders as a list of
-   [kanji, reading, gloss]. */
+   [kanji, reading, gloss]. A matrix cell holding GAP is a hole in the table
+   rather than a reading: the 五十音 has nine of them, and filling them in to
+   keep the rows even would slide a whole row of kana under the wrong vowel.
+   A chart marked `blind` is one whose romaji is the answer rather than a gloss
+   on it, so its drill stops printing romaji beside the options. */
+
+/** A hole in a matrix. Only the kana grids have any. */
+export const GAP = "-";
+
+/* 五十音 — the two charts that are not a closed set of words but the writing
+   system the rest of this file is written in, which is why they come first.
+
+   Rows are the 行 a kana belongs to, columns the vowel, so the grid itself is
+   the claim: down a column the vowel holds, across a row the consonant does.
+   The romaji under a cell is the whole content here rather than a pronunciation
+   aid, and it is still derived — the five cells that come out shi, chi, tsu, fu
+   and o instead of si, ti, tu, hu and wo are flagged, and that flag is all a
+   learner has to take on faith.
+
+   Voiced rows share the table rather than taking a second chart: が is か with
+   two dots, it lands in the same column, and splitting them would print the
+   same five headings twice to say so. */
+const KANA_COLS = ["a", "i", "u", "e", "o"];
+
+const KANA_ROWS = [
+  { k: "あ行", gloss: "vowels", cells: ["あ", "い", "う", "え", "お"] },
+  { k: "か行", gloss: "k", cells: ["か", "き", "く", "け", "こ"] },
+  { k: "さ行", gloss: "s", cells: ["さ", "*し", "す", "せ", "そ"] },
+  { k: "た行", gloss: "t", cells: ["た", "*ち", "*つ", "て", "と"] },
+  { k: "な行", gloss: "n", cells: ["な", "に", "ぬ", "ね", "の"] },
+  { k: "は行", gloss: "h", cells: ["は", "ひ", "*ふ", "へ", "ほ"] },
+  { k: "ま行", gloss: "m", cells: ["ま", "み", "む", "め", "も"] },
+  { k: "や行", gloss: "y", cells: ["や", GAP, "ゆ", GAP, "よ"] },
+  { k: "ら行", gloss: "r", cells: ["ら", "り", "る", "れ", "ろ"] },
+  { k: "わ行", gloss: "w", cells: ["わ", GAP, GAP, GAP, "*を"] },
+  { k: "ん", gloss: "n", cells: ["ん", GAP, GAP, GAP, GAP] },
+  { k: "が行", gloss: "g", cells: ["が", "ぎ", "ぐ", "げ", "ご"] },
+  { k: "ざ行", gloss: "z", cells: ["ざ", "*じ", "ず", "ぜ", "ぞ"] },
+  { k: "だ行", gloss: "d", cells: ["だ", "*ぢ", "*づ", "で", "ど"] },
+  { k: "ば行", gloss: "b", cells: ["ば", "び", "ぶ", "べ", "ぼ"] },
+  { k: "ぱ行", gloss: "p", cells: ["ぱ", "ぴ", "ぷ", "ぺ", "ぽ"] },
+];
+
+/** Hiragana to katakana — the inverse of the fold the romaji table does on the
+ *  way in. The katakana chart is the hiragana chart put through this, so the
+ *  two grids cannot drift apart by a cell: the 行 in a row label is kanji and
+ *  stays where it is, and both the irregular flag and a gap pass through
+ *  untouched. */
+const kata = (s) => s.replace(/[ぁ-ゖ]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0x60));
+
+const HIRAGANA = {
+  group: "Kana", title: "Hiragana", jp: "平仮名", blind: true,
+  cols: KANA_COLS, rows: KANA_ROWS,
+  note: "Down a column the vowel holds, across a row the consonant does — that is the whole of the 五十音, and the reason this is a grid rather than a list of forty-six shapes. Five cells read against their own row, and the romaji under them says which: し is shi, ち chi, つ tsu, ふ fu, and を is read o, not wo — it survives only as the particle that marks an object. The voiced rows at the bottom are not new letters, just two dots on か, さ, た and は, with a small circle on は as well for ぱ; ぢ and づ sound exactly like じ and ず and are hardly ever written. The gaps are real holes rather than omissions: や and わ lost their い and え cells along with ゐ and ゑ, and う never had a わ-row partner at all. Two marks ride on top of the grid: a small ゃ, ゅ or ょ after an い-column kana makes one syllable of the two, which is the chart below, and a small っ doubles the consonant that follows it (きって).",
+};
+
+const KATAKANA = {
+  group: "Kana", title: "Katakana", jp: "片仮名", blind: true,
+  cols: KANA_COLS,
+  rows: KANA_ROWS.map((r) => ({ ...r, k: kata(r.k), cells: r.cells.map(kata) })),
+  note: "Cell for cell the same sounds as the chart above — only the shapes are new, which is what makes this one a table to drill rather than read. It is the script for loanwords (コーヒー), for onomatopoeia, for emphasis where English reaches for italics, and for plant and animal names in technical writing. The expensive confusions are the pairs that differ by the direction of a stroke: シ and ツ, ソ and ン, ク and ワ, コ and ユ, ス and ヌ — シ and ソ take their short strokes in from the left, ツ and ン from the top. ー is katakana's own mark and the one thing this grid cannot hold: it holds the vowel in front of it instead of adding a sound, so ラーメン is ramen with the a stretched. Spellings off the grid are ordinary here too, ヴ for v among them, and the ones built from a small kana are in the last chart on this page; ヲ, ヂ and ヅ are printed for completeness: you will meet them on old signage and almost nowhere else.",
+};
+
+/* 拗音. The い column is the only one that takes a small ゃゅょ, so this grid is
+   that column turned on its side: eleven rows where the gojūon has eleven
+   い-column kana worth gliding, three columns for the three small kana.
+
+   Its own table rather than a wing of the grid above, because the columns are
+   not the same columns — a 拗音 has no い, え or お of its own, and heading them
+   a/i/u/e/o to fit would be a lie about what the small kana does. The rows that
+   break the pattern are the three that were already broken up there: し, ち and
+   じ read sha, cha and ja, never sya, tya or zya. */
+const YOON_COLS = ["ya", "yu", "yo"];
+
+const YOON_ROWS = [
+  { k: "き", gloss: "ky", cells: ["きゃ", "きゅ", "きょ"] },
+  { k: "し", gloss: "sh", cells: ["*しゃ", "*しゅ", "*しょ"] },
+  { k: "ち", gloss: "ch", cells: ["*ちゃ", "*ちゅ", "*ちょ"] },
+  { k: "に", gloss: "ny", cells: ["にゃ", "にゅ", "にょ"] },
+  { k: "ひ", gloss: "hy", cells: ["ひゃ", "ひゅ", "ひょ"] },
+  { k: "み", gloss: "my", cells: ["みゃ", "みゅ", "みょ"] },
+  { k: "り", gloss: "ry", cells: ["りゃ", "りゅ", "りょ"] },
+  { k: "ぎ", gloss: "gy", cells: ["ぎゃ", "ぎゅ", "ぎょ"] },
+  { k: "じ", gloss: "j", cells: ["*じゃ", "*じゅ", "*じょ"] },
+  { k: "び", gloss: "by", cells: ["びゃ", "びゅ", "びょ"] },
+  { k: "ぴ", gloss: "py", cells: ["ぴゃ", "ぴゅ", "ぴょ"] },
+];
+
+const YOON_HIRA = {
+  group: "Kana", title: "The small ゃゅょ", jp: "拗音", blind: true,
+  cols: YOON_COLS, rows: YOON_ROWS,
+  note: "Two kana, one beat. An い-column kana takes a small ゃ, ゅ or ょ and its own い vanishes into the glide — きゃ is kya, one syllable, where きや is kiya, two. Size is the entire difference in writing, and it is the commonest misreading a beginner makes: 東京 is とうきょう in four beats, not とうきよう in five. Only the い column does this, which is why there are eleven rows and no more. The three that break their pattern broke it already in the grid above — し, ち and じ gave shi, chi and ji there and give sha, cha and ja here, never sya, tya or zya. ぢゃ is spellable and essentially never written; じゃ does that work.",
+};
+
+const YOON_KATA = {
+  group: "Kana", title: "The small ャュョ", jp: "拗音", blind: true,
+  cols: YOON_COLS,
+  rows: YOON_ROWS.map((r) => ({ ...r, k: kata(r.k), cells: r.cells.map(kata) })),
+  note: "The same thirty-three sounds, and the script that leans on them hardest: ジャ, シュ, チョ and their neighbours carry most of what gets borrowed into Japanese — ジャズ, シャツ, チョコレート, ニュース. The long mark often comes straight after, so ショー and ジュース are one glided beat held an extra beat. Katakana then takes the idea past this grid, which hiragana never does: a small ィ, ェ, ォ or ァ after a kana that could not otherwise reach the sound gives ティ, ディ, フォ, ウェ and ファ, the spellings that let パーティー and フォーク be written at all.",
+};
 
 const DOW = {
   group: "Time", title: "Days of the week", jp: "曜日",
@@ -462,6 +561,7 @@ const PERMISSION = {
    their first chart appears. Notes that say "above" or "below" only ever point
    inside their own group, because that is all one tab shows. */
 export const CHARTS = [
+  HIRAGANA, KATAKANA, YOON_HIRA, YOON_KATA,
   DOW, MONTHS, DATES, RELTIME, HOURS, DURATION,
   DIGITS, BIG, COUNTERS,
   KOSOADO, QWORDS,
@@ -498,9 +598,11 @@ export function chartItems(chart) {
   if (chart.cols) {
     return chart.rows
       .flatMap((r) =>
-        r.cells.map((raw, i) => {
+        r.cells.flatMap((raw, i) => {
+          /* A hole in the grid holds no reading, so it asks nothing. */
+          if (raw === GAP) return [];
           const { ja, kana, irr } = cell(raw);
-          return { chart: chart.title, ask: r.k, en: false, sub: [r.gloss, chart.cols[i]].filter(Boolean).join(" · "), ja, kana, irr };
+          return [{ chart: chart.title, ask: r.k, en: false, blind: !!chart.blind, sub: [r.gloss, chart.cols[i]].filter(Boolean).join(" · "), ja, kana, irr }];
         }))
       /* The verb tables put the rule in the row label, and two of those labels
          spell their own cell — "する → して" asked for して. Nothing to answer,

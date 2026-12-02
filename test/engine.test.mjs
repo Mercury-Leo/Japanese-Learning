@@ -10,7 +10,7 @@ import {
 } from "../src/engine.js";
 import { allForms, DEFAULTS, PRESETS, applyPreset, mergeSettings, visibleForms, visibleMods, wordInScope, contentOf, isContentPatch, sameContent } from "../src/settings.js";
 import { tagsFromLookup, candidateWithTags, rankMatches } from "../src/api.js";
-import { CHARTS, GROUPS, cell, chartItems, quizQueue, read as chartRomaji } from "../src/charts.js";
+import { CHARTS, GAP, GROUPS, cell, chartItems, quizQueue, read as chartRomaji } from "../src/charts.js";
 import { EMPTY, MEANING, wordKey, record, statFor, ruleKey, byRule, wordAccuracy, totals, mergeStats, mergeStored } from "../src/stats.js";
 import { newSince, briefCount } from "../src/brief.js";
 
@@ -633,9 +633,14 @@ for (const c of CHARTS) {
   const keys = c.cols ? c.rows.map((r) => r.k) : c.rows.map((r) => r[0]);
   eq(new Set(keys).size, keys.length, `${c.title} · row keys are unique`);
   if (c.cols) for (const r of c.rows) eq(r.cells.length, c.cols.length, `${c.title} · row ${r.k} has one cell per column`);
-  else for (const r of c.rows) eq(r.length, 3, `${c.title} · row ${r[0]} is [kanji, reading, gloss]`);
+  else for (const r of c.rows) {
+    eq(r.length, 3, `${c.title} · row ${r[0]} is [kanji, reading, gloss]`);
+    eq(r[1] !== GAP, true, `${c.title} · row ${r[0]} is a reading, not a gap — a list has no column to leave empty`);
+  }
+  /* A gap is the one cell with nothing to check: it is a hole in the grid, and
+     the row-length assertion above is what keeps it in its own column. */
   const readings = c.cols
-    ? c.rows.flatMap((r) => r.cells.map((raw) => [r.k, raw]))
+    ? c.rows.flatMap((r) => r.cells.filter((raw) => raw !== GAP).map((raw) => [r.k, raw]))
     : c.rows.map((r) => [r[0], r[1]]);
   for (const [label, raw] of readings) {
     const { kana } = cell(raw);
@@ -662,6 +667,52 @@ for (const [title, build] of [
     eq(cell(r.cells[0]).kana, build(dict.slice(0, -1), GODAN[dict.slice(-1)]),
        `${title} · ${r.k} · the engine conjugates ${dict} the same way`);
   });
+}
+
+/* Each katakana grid is its hiragana twin put through a code-point shift, so
+   what is worth asserting is that the shift lands: same shape, same sounds, not
+   one hiragana left behind. A single stray cell would otherwise sit there
+   reading correctly and teaching the wrong script. */
+const byTitle = (t) => CHARTS.find((c) => c.title === t);
+const HIRAGANA_ONLY = /[ぁ-ゖ]/;
+const KANA_GRIDS = [
+  { h: byTitle("Hiragana"), k: byTitle("Katakana"), cells: 71 },
+  { h: byTitle("The small ゃゅょ"), k: byTitle("The small ャュョ"), cells: 33 },
+];
+for (const { h, k, cells } of KANA_GRIDS) {
+  eq(k.rows.length, h.rows.length, `${h.title} · both scripts are the same shape`);
+  eq(h.rows.flatMap((r) => r.cells).filter((x) => x !== GAP).length, cells,
+     `${h.title} · holds every kana it claims to`);
+  for (let i = 0; i < h.rows.length; i++) {
+    const hr = h.rows[i], kr = k.rows[i];
+    const sounds = (r) => r.cells.map((x) => (x === GAP ? GAP : chartRomaji(cell(x).kana))).join(" ");
+    eq(sounds(kr), sounds(hr), `${h.title} · ${hr.k} · reads the same in both scripts`);
+    eq(kr.cells.some((x) => x !== GAP && HIRAGANA_ONLY.test(x)), false,
+       `${h.title} · ${hr.k} · no hiragana left in the katakana grid`);
+    eq(HIRAGANA_ONLY.test(kr.k), false, `${h.title} · ${hr.k} · row label converted too`);
+  }
+  /* Romaji beside the options is the answer on a kana grid, so the quiz has to
+     be told. The flag travels on the question, which is all it sees. */
+  for (const c of [h, k]) {
+    eq(chartItems(c).every((it) => it.blind), true, `${c.title} · every question says to withhold the romaji`);
+  }
+}
+eq(chartItems(CHARTS.find((c) => c.title === "Counters")).some((it) => it.blind), false,
+   "a chart of words keeps its romaji on the options");
+
+/* A 拗音 is one syllable, and the transliterator only knows that for the pairs
+   it has an entry for — anything else falls back to spelling both kana out, so
+   ぢゃ would come back "jiya" rather than failing. The い surviving into the
+   romaji is the tell, and no real glide has one. */
+for (const { h, k } of KANA_GRIDS.slice(1)) {
+  for (const c of [h, k]) {
+    for (const r of c.rows) {
+      for (const raw of r.cells) {
+        const rom = chartRomaji(cell(raw).kana);
+        eq(/i/.test(rom), false, `${c.title} · ${r.k} · "${rom}" glides rather than spelling the い out`);
+      }
+    }
+  }
 }
 
 /* ---------------- chart quiz ---------------- */
