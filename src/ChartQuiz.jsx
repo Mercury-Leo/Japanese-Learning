@@ -125,7 +125,11 @@ export default function ChartQuiz({ items, audio, onClose }) {
         <button className="kd-btn kd-act" onClick={onClose}>Stop</button>
       </div>
 
-      <div className="kd-ask"><span>{q.en ? "Which one is this?" : "How is this read?"}</span></div>
+      {/* A kana grid asks the opposite question from every other chart: the cell
+          holds a glyph rather than a reading, so there is nothing to read out. */}
+      <div className="kd-ask">
+        <span>{q.blind ? "Which kana sits here?" : q.en ? "Which one is this?" : "How is this read?"}</span>
+      </div>
 
       <div style={{ marginBottom: S[4] }}>
         {spans && <div className="kd-micro" style={{ marginBottom: S[1] }}>{q.chart}</div>}
@@ -149,9 +153,13 @@ export default function ChartQuiz({ items, audio, onClose }) {
               }}>
               <span className="kd-opt-key" aria-hidden="true">{i + 1}</span>
               <span style={{ fontFamily: MINCHO, fontSize: JP.md }}>{o.kana}</span>
-              <span style={{ fontFamily: MONO, fontSize: T.micro, letterSpacing: ".05em", opacity: .7, marginLeft: "auto" }}>
-                {read(o.kana)}
-              </span>
+              {/* Romaji beside a word's reading is a help; beside a bare kana it
+                  is the answer, so a blind chart's options go without. */}
+              {!q.blind && (
+                <span style={{ fontFamily: MONO, fontSize: T.micro, letterSpacing: ".05em", opacity: .7, marginLeft: "auto" }}>
+                  {read(o.kana)}
+                </span>
+              )}
             </button>
           );
         })}
@@ -166,6 +174,13 @@ export default function ChartQuiz({ items, audio, onClose }) {
             }}>{chose.kana === q.kana ? "CORRECT" : "NOT QUITE"}</span>
             <span style={{ fontFamily: MINCHO, fontSize: JP.md }}>{q.ja || q.ask}</span>
             <span style={{ fontFamily: MINCHO, fontSize: JP.md, color: q.irr ? C.stem : C.ink }}>{q.kana}</span>
+            {/* Withheld while the question was open, so this is the first look
+                at it — and on a kana chart it is the thing being learned. */}
+            {q.blind && (
+              <span style={{ fontFamily: MONO, fontSize: T.fine, letterSpacing: ".05em", color: C.muted }}>
+                {read(q.kana)}
+              </span>
+            )}
             <Say text={q.kana} label="Play the answer" enabled={audio} />
             {/* The chart flags this reading as one that breaks its own pattern,
                 so the drill says so too rather than leaving it as a miss. */}
