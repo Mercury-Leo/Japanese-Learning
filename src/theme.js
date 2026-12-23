@@ -80,7 +80,9 @@ export const P = {
    matters, self-host a subsetted Noto Serif JP. */
 export const MINCHO = '"Hiragino Mincho ProN","Yu Mincho","YuMincho","Noto Serif JP","Songti SC","MS Mincho",serif';
 export const SANS = '"Helvetica Neue",Inter,"Segoe UI",system-ui,sans-serif';
-export const MONO = 'ui-monospace,"SF Mono",Menlo,Consolas,monospace';
+/* Named Japanese faces before the generic: inside lang="ja" a bare `monospace` is
+   MS Gothic on Windows, which is drawn as a bitmap at these sizes. */
+export const MONO = 'ui-monospace,"SF Mono",Menlo,Consolas,"Hiragino Sans","Yu Gothic",Meiryo,monospace';
 
 /* The two palettes. Dark is not a neutral black: the light theme is warm
    grey-green paper, so dark is the same paper unlit, or the app stops feeling

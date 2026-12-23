@@ -2,6 +2,7 @@ import { useState, useMemo, useEffect, useRef } from "react";
 import { C, MINCHO, MONO, T, JP, S, P } from "./theme.js";
 import { shuffleStable } from "./engine.js";
 import { quizQueue, read } from "./charts.js";
+import { Mixed } from "./ui.jsx";
 import Say from "./Say.jsx";
 
 /* A drill on one chart, run in place of the chart. Multiple choice, and the
@@ -132,11 +133,11 @@ export default function ChartQuiz({ items, audio, onClose }) {
       </div>
 
       <div style={{ marginBottom: S[4] }}>
-        {spans && <div className="kd-micro" style={{ marginBottom: S[1] }}>{q.chart}</div>}
-        <div style={q.en ? { fontSize: T.prompt, lineHeight: 1.35 } : { fontFamily: MINCHO, fontSize: JP.xl, lineHeight: 1.2 }}>
+        {spans && <div className="kd-micro" style={{ marginBottom: S[1] }}><Mixed>{q.chart}</Mixed></div>}
+        <div lang={q.en ? undefined : "ja"} style={q.en ? { fontSize: T.prompt, lineHeight: 1.35 } : { fontFamily: MINCHO, fontSize: JP.xl, lineHeight: 1.2 }}>
           {q.ask}
         </div>
-        {q.sub && <div style={{ fontSize: T.base, color: C.muted, marginTop: S[1] }}>{q.sub}</div>}
+        {q.sub && <div style={{ fontSize: T.base, color: C.muted, marginTop: S[1] }}><Mixed>{q.sub}</Mixed></div>}
       </div>
 
       <div style={{ display: "grid", gap: S[1] }}>
@@ -152,7 +153,7 @@ export default function ChartQuiz({ items, audio, onClose }) {
                 cursor: chose ? "default" : "pointer",
               }}>
               <span className="kd-opt-key" aria-hidden="true">{i + 1}</span>
-              <span style={{ fontFamily: MINCHO, fontSize: JP.md }}>{o.kana}</span>
+              <span lang="ja" style={{ fontFamily: MINCHO, fontSize: JP.md }}>{o.kana}</span>
               {/* Romaji beside a word's reading is a help; beside a bare kana it
                   is the answer, so a blind chart's options go without. */}
               {!q.blind && (
@@ -172,8 +173,8 @@ export default function ChartQuiz({ items, audio, onClose }) {
               fontFamily: MONO, fontSize: T.micro, letterSpacing: ".18em", padding: P.tag,
               background: chose.kana === q.kana ? C.aux : C.stem, color: C.panel,
             }}>{chose.kana === q.kana ? "CORRECT" : "NOT QUITE"}</span>
-            <span style={{ fontFamily: MINCHO, fontSize: JP.md }}>{q.ja || q.ask}</span>
-            <span style={{ fontFamily: MINCHO, fontSize: JP.md, color: q.irr ? C.stem : C.ink }}>{q.kana}</span>
+            <span lang={q.en ? undefined : "ja"} style={{ fontFamily: MINCHO, fontSize: JP.md }}>{q.ja || q.ask}</span>
+            <span lang="ja" style={{ fontFamily: MINCHO, fontSize: JP.md, color: q.irr ? C.stem : C.ink }}>{q.kana}</span>
             {/* Withheld while the question was open, so this is the first look
                 at it — and on a kana chart it is the thing being learned. */}
             {q.blind && (

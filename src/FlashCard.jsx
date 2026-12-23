@@ -1,6 +1,6 @@
 import { C, MINCHO, MONO, T, JP, RUBY, S, P } from "./theme.js";
 import { romaji, formText, formKana, typeLabel } from "./engine.js";
-import { Word, Strip } from "./ui.jsx";
+import { Mixed, Word, Strip } from "./ui.jsx";
 import Say from "./Say.jsx";
 
 /* ============================================================
@@ -43,7 +43,7 @@ export default function FlashCard({ word, form, script, settings, flipped, onFli
       </div>
 
       <div style={{ fontFamily: MONO, fontSize: T.micro, letterSpacing: ".1em", color: C.muted, marginTop: S[1] }}>
-        {typeLabel(word.type)}
+        <span lang="ja">{typeLabel(word.type)}</span>
       </div>
 
       {!flipped ? (
@@ -72,8 +72,8 @@ export default function FlashCard({ word, form, script, settings, flipped, onFli
           <div className="kd-ask">
             <span>{isDict ? "This is the" : "which is the"}</span>
             <span className="kd-ask-target">
-              {form.label}
-              <span style={{ fontFamily: MINCHO, letterSpacing: 0, textTransform: "none", marginLeft: S[1] + 1 }}>{form.jp}</span>
+              <Mixed>{form.label}</Mixed>
+              <span lang="ja" style={{ fontFamily: MINCHO, letterSpacing: 0, textTransform: "none", marginLeft: S[1] + 1 }}>{form.jp}</span>
             </span>
           </div>
 
@@ -87,7 +87,7 @@ export default function FlashCard({ word, form, script, settings, flipped, onFli
           </div>
 
           {form.note && (
-            <div className="kd-note" style={{ marginTop: S[3], borderLeftColor: C.extra }}>{form.note}</div>
+            <div className="kd-note" style={{ marginTop: S[3], borderLeftColor: C.extra }}><Mixed>{form.note}</Mixed></div>
           )}
 
           {/* No grade before the flip, and none of these is focused: a held

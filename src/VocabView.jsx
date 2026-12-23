@@ -1,10 +1,10 @@
 import { useState, useMemo } from "react";
 import { Plus, Trash2, Search, Share2, Check } from "lucide-react";
 
-import { C, MINCHO, SANS, MONO, T, JP, RUBY, S, P } from "./theme.js";
+import { C, MINCHO, SANS, MONO, T, JP, S, P } from "./theme.js";
 import { romaji, typeLabel } from "./engine.js";
 import { wordAccuracy } from "./stats.js";
-import { Word, Chip, ConfirmModal } from "./ui.jsx";
+import { Chip, ConfirmModal, RowWord } from "./ui.jsx";
 import Say from "./Say.jsx";
 
 /* ============================================================
@@ -93,7 +93,7 @@ function VocabView({ words, scopedCount, script, settings, stats, onOpen, onAdd,
             return (
               <Chip key={g.id} on={on} ink onClick={() => setGrp(g.id)}>
                 {g.label}
-                <span style={{ fontFamily: MINCHO, fontSize: T.micro, marginLeft: S[1], opacity: .7 }}>{g.jp}</span>
+                <span lang="ja" style={{ fontFamily: MINCHO, fontSize: T.micro, marginLeft: S[1], opacity: .7 }}>{g.jp}</span>
                 <span style={{ fontFamily: MONO, fontSize: T.micro, marginLeft: S[1], opacity: .7 }}>{counts[g.id]}</span>
               </Chip>
             );
@@ -108,7 +108,7 @@ function VocabView({ words, scopedCount, script, settings, stats, onOpen, onAdd,
       <div style={{ border: "1px solid " + C.rule, background: C.panel }}>
         {list.length === 0 ? (
           <div style={{ padding: S[6] + S[2], textAlign: "center" }}>
-            <div style={{ fontFamily: MINCHO, fontSize: JP.display, color: C.rule }}>空</div>
+            <div lang="ja" style={{ fontFamily: MINCHO, fontSize: JP.display, color: C.rule }}>空</div>
             <div style={{ fontSize: T.base, color: C.muted, marginTop: S[2], lineHeight: 1.6 }}>
               {words.length === 0
                 ? "Nothing tracked yet. Add a word — verb, adjective or plain noun, they all live here."
@@ -125,7 +125,7 @@ function VocabView({ words, scopedCount, script, settings, stats, onOpen, onAdd,
             }}>
             <div style={{ flex: "0 1 200px", minWidth: 130 }}>
               <div style={{ fontFamily: MINCHO, fontSize: JP.md }}>
-                <Word text={w.word} kana={w.reading} mode={script} ruby={RUBY.sm} />
+                <RowWord text={w.word} kana={w.reading} mode={script} />
               </div>
               {settings.show.romaji && (
                 <div style={{ fontFamily: MONO, fontSize: T.micro, color: C.muted, letterSpacing: ".05em", marginTop: 1 }}>{romaji(w.reading)}</div>
@@ -135,9 +135,9 @@ function VocabView({ words, scopedCount, script, settings, stats, onOpen, onAdd,
               {w.meaning || <span style={{ color: C.muted }}>no gloss — open it to add one</span>}
             </div>
             <div style={{ display: "flex", gap: S[1], alignItems: "center", flexWrap: "wrap", marginLeft: "auto" }}>
-              <span style={{ ...tag, fontFamily: MINCHO, fontSize: T.fine, letterSpacing: 0, color: C.aux, borderColor: C.aux }}>{typeLabel(w.type)}</span>
+              <span lang="ja" style={{ ...tag, fontFamily: MINCHO, fontSize: T.fine, letterSpacing: 0, color: C.aux, borderColor: C.aux }}>{typeLabel(w.type)}</span>
               {w.jlpt && <span style={tag}>{w.jlpt}</span>}
-              {(w.trans === "trans" || w.trans === "intrans") && <span style={tag}>{w.trans === "trans" ? "他" : "自"}</span>}
+              {(w.trans === "trans" || w.trans === "intrans") && <span lang="ja" style={tag}>{w.trans === "trans" ? "他" : "自"}</span>}
               {w.common === true && <span style={tag}>COMMON</span>}
               {(() => {
                 const a = wordAccuracy(stats, w);

@@ -6,7 +6,7 @@ import {
   answerMatches, shuffle, shuffleStable, meaningItems, cardItems, REVERSE_SOURCES,
 } from "./engine.js";
 import { MEANING, ruleKey, byRule } from "./stats.js";
-import { Word, Strip, Chip } from "./ui.jsx";
+import { Mixed, Word, Strip, Chip, onEnter } from "./ui.jsx";
 import Say from "./Say.jsx";
 import FlashCard from "./FlashCard.jsx";
 
@@ -88,9 +88,11 @@ function Quiz({ words, allWords, script, onProgress, settings, stats, onRecord }
         taken.add(answer);
       }
     }
-    if (meaningOn) out.push(...meaningItems(pool, words));
+    /* Wrong answers come from the whole deck, not from what is being drilled: one
+       or two new words have nothing to choose between on their own. */
+    if (meaningOn) out.push(...meaningItems(pool, allWords));
     return out;
-  }, [poolKey, formIds.join(","), dir, meaningOn, words, mode]); // eslint-disable-line
+  }, [poolKey, formIds.join(","), dir, meaningOn, allWords, mode]); // eslint-disable-line
 
   const total = items.length;
   const meaningCount = items.filter((i) => i.kind.startsWith("mean")).length;
@@ -190,7 +192,7 @@ function Quiz({ words, allWords, script, onProgress, settings, stats, onRecord }
     : isRecog && target
       ? shuffleStable([target, ...(current.opts || []).map((id) => cForms.find((f) => f.id === id)).filter(Boolean)], current.wordId + current.formId)
       : isMean && cWord
-        ? shuffleStable([cWord, ...(current.opts || []).map((id) => words.find((w) => w.id === id)).filter(Boolean)], current.wordId + current.kind)
+        ? shuffleStable([cWord, ...(current.opts || []).map((id) => allWords.find((w) => w.id === id)).filter(Boolean)], current.wordId + current.kind)
         : [];
 
   /* A drill is a keyboard instrument. Digits pick an option; Enter is left to
@@ -245,7 +247,7 @@ function Quiz({ words, allWords, script, onProgress, settings, stats, onRecord }
   if (!words.length) {
     return (
       <div style={{ ...box, padding: S[6] + S[2], textAlign: "center" }}>
-        <div style={{ fontFamily: MINCHO, fontSize: JP.display, color: C.rule }}>空</div>
+        <div lang="ja" style={{ fontFamily: MINCHO, fontSize: JP.display, color: C.rule }}>空</div>
         <div style={{ fontSize: T.base, color: C.muted, marginTop: S[2] }}>Add a word to the deck first — the quiz builds its questions from it.</div>
       </div>
     );
@@ -260,7 +262,7 @@ function Quiz({ words, allWords, script, onProgress, settings, stats, onRecord }
           {[["quiz", "Quiz", "問"], ["cards", "Flash cards", "札"]].map(([id, label, jp]) => (
             <Chip key={id} on={mode === id} ink onClick={() => setMode(id)}>
               {label}
-              <span style={{ fontFamily: MINCHO, fontSize: T.micro, marginLeft: S[1], opacity: .8 }}>{jp}</span>
+              <span lang="ja" style={{ fontFamily: MINCHO, fontSize: T.micro, marginLeft: S[1], opacity: .8 }}>{jp}</span>
             </Chip>
           ))}
         </div>
@@ -290,7 +292,7 @@ function Quiz({ words, allWords, script, onProgress, settings, stats, onRecord }
                   <span style={{ fontFamily: MINCHO, fontSize: JP.sm }}>
                     <Word text={w.word} kana={w.reading} mode={qMode} ruby={RUBY.sm} />
                   </span>
-                  <span style={{ fontFamily: MONO, fontSize: T.micro, color: C.muted, marginLeft: "auto" }}>{typeLabel(w.type)}</span>
+                  <span lang="ja" style={{ fontFamily: MONO, fontSize: T.micro, color: C.muted, marginLeft: "auto" }}>{typeLabel(w.type)}</span>
                 </button>
               );
             })}
@@ -333,7 +335,7 @@ function Quiz({ words, allWords, script, onProgress, settings, stats, onRecord }
             <div style={{ display: "flex", gap: S[1], flexWrap: "wrap", alignItems: "center", marginBottom: S[3] }}>
               <Chip on={meaningOn} onClick={() => setMeaningOn(!meaningOn)}>
                 Meaning
-                <span style={{ fontFamily: MINCHO, fontSize: T.micro, marginLeft: S[1], opacity: .8 }}>意味</span>
+                <span lang="ja" style={{ fontFamily: MINCHO, fontSize: T.micro, marginLeft: S[1], opacity: .8 }}>意味</span>
                 <span style={{ fontFamily: MONO, fontSize: T.micro, marginLeft: S[1], opacity: .7 }}>{meaningCount}</span>
               </Chip>
               <span style={{ fontSize: T.fine, color: C.muted, lineHeight: 1.5, flex: "1 1 140px" }}>
@@ -436,7 +438,7 @@ function Quiz({ words, allWords, script, onProgress, settings, stats, onRecord }
         <div style={{ ...box, flex: "2 1 320px", minWidth: 260 }}>
           <div className="kd-micro" style={{ marginBottom: S[3] }}>{misses.length ? "Missed" : "Nothing missed"}</div>
           {misses.length === 0 ? (
-            <div style={{ fontFamily: MINCHO, fontSize: JP.sm, color: C.muted }}>全問正解 — clean sweep.</div>
+            <div style={{ fontFamily: MINCHO, fontSize: JP.sm, color: C.muted }}><Mixed>全問正解 — clean sweep.</Mixed></div>
           ) : (
             <div style={{ display: "grid", gap: S[3] }}>
               {misses.map((m, i) => {
@@ -445,7 +447,7 @@ function Quiz({ words, allWords, script, onProgress, settings, stats, onRecord }
                 if (m.kind.startsWith("mean")) {
                   return (
                     <div key={i} style={{ borderLeft: "3px solid " + C.stem, paddingLeft: S[2] }}>
-                      <div className="kd-micro" style={{ marginBottom: 2 }}>{w.word} · Meaning</div>
+                      <div className="kd-micro" style={{ marginBottom: 2 }}><Mixed>{w.word} · Meaning</Mixed></div>
                       <div style={{ fontFamily: MINCHO, fontSize: JP.md }}>
                         <Word text={w.word} kana={w.reading} mode={qMode} ruby={RUBY.sm} />
                       </div>
@@ -457,7 +459,7 @@ function Quiz({ words, allWords, script, onProgress, settings, stats, onRecord }
                 if (!f) return null;
                 return (
                   <div key={i} style={{ borderLeft: "3px solid " + C.stem, paddingLeft: S[2] }}>
-                    <div className="kd-micro" style={{ marginBottom: 2 }}>{w.word} · {f.label}</div>
+                    <div className="kd-micro" style={{ marginBottom: 2 }}><Mixed>{w.word} · {f.label}</Mixed></div>
                     <div style={{ fontFamily: MINCHO, fontSize: JP.md }}>
                       <Word text={formText(f)} kana={formKana(f)} mode={qMode} ruby={RUBY.sm} />
                     </div>
@@ -474,8 +476,8 @@ function Quiz({ words, allWords, script, onProgress, settings, stats, onRecord }
                 {runRules.map((r) => (
                   <div key={r.id} style={{ display: "flex", alignItems: "center", gap: S[3] }}>
                     <span style={{ fontSize: T.sm, flex: "1 1 auto", minWidth: 0 }}>
-                      {r.label}
-                      {r.jp && <span style={{ fontFamily: MINCHO, color: C.muted, marginLeft: S[1] + 1 }}>{r.jp}</span>}
+                      <Mixed>{r.label}</Mixed>
+                      {r.jp && <span lang="ja" style={{ fontFamily: MINCHO, color: C.muted, marginLeft: S[1] + 1 }}>{r.jp}</span>}
                     </span>
                     <span style={{ flex: "0 0 72px", height: 4, background: C.ruleSoft, display: "flex" }}>
                       <span style={{ width: r.pct + "%", background: r.pct < 60 ? C.stem : C.aux }} />
@@ -546,11 +548,11 @@ function Quiz({ words, allWords, script, onProgress, settings, stats, onRecord }
           </span>
           {!isRecog && !isMean && (
             <span className="kd-ask-target">
-              {target.label}
-              <span style={{ fontFamily: MINCHO, letterSpacing: 0, textTransform: "none", marginLeft: S[1] + 1 }}>{target.jp}</span>
+              <Mixed>{target.label}</Mixed>
+              <span lang="ja" style={{ fontFamily: MINCHO, letterSpacing: 0, textTransform: "none", marginLeft: S[1] + 1 }}>{target.jp}</span>
             </span>
           )}
-          {isMean && <span style={{ fontFamily: MINCHO, color: C.muted }}>意味</span>}
+          {isMean && <span lang="ja" style={{ fontFamily: MINCHO, color: C.muted }}>意味</span>}
         </div>
 
         {isMean && !toEn ? (
@@ -573,8 +575,8 @@ function Quiz({ words, allWords, script, onProgress, settings, stats, onRecord }
             <div style={{ fontSize: T.base, color: C.muted, marginBottom: S[4] }}>
               {/* Never leak the answer: a meaning question must not print the gloss. */}
               {!isMean && cWord.meaning}
-              <span style={{ fontFamily: MONO, fontSize: T.micro, letterSpacing: ".1em", marginLeft: isMean ? 0 : S[2] }}>{typeLabel(cWord.type)}</span>
-              {source && <span style={{ fontFamily: MONO, fontSize: T.micro, letterSpacing: ".1em", marginLeft: S[2] }}>{source.label.toUpperCase()}</span>}
+              <span lang="ja" style={{ fontFamily: MONO, fontSize: T.micro, letterSpacing: ".1em", marginLeft: isMean ? 0 : S[2] }}>{typeLabel(cWord.type)}</span>
+              {source && <span style={{ fontFamily: MONO, fontSize: T.micro, letterSpacing: ".1em", marginLeft: S[2] }}><Mixed>{source.label.toUpperCase()}</Mixed></span>}
             </div>
           </>
         )}
@@ -626,8 +628,8 @@ function Quiz({ words, allWords, script, onProgress, settings, stats, onRecord }
                     cursor: judged ? "default" : "pointer",
                   }}>
                   <span className="kd-opt-key" aria-hidden="true">{i + 1}</span>
-                  {f.label}
-                  <span style={{ fontFamily: MINCHO, fontSize: T.fine, marginLeft: S[2], opacity: .75 }}>{f.jp}</span>
+                  <Mixed>{f.label}</Mixed>
+                  <span lang="ja" style={{ fontFamily: MINCHO, fontSize: T.fine, marginLeft: S[2], opacity: .75 }}>{f.jp}</span>
                 </button>
               );
             })}
@@ -646,7 +648,7 @@ function Quiz({ words, allWords, script, onProgress, settings, stats, onRecord }
                 autoCapitalize="off" autoCorrect="off" spellCheck={false} enterKeyHint="go"
                 inputMode="latin" readOnly={!!judged}
                 onChange={(e) => setInput(ime ? toKana(e.target.value) : e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && submit()} />
+                onKeyDown={onEnter(submit)} />
               <button className="kd-btn" onClick={submit}
                 style={{ background: C.ink, color: C.panel, padding: "0 16px", fontSize: T.base, minHeight: 42 }}>
                 {judged ? (idx + 1 >= queue.length ? "See result" : "Next") : "Check"}
@@ -659,7 +661,7 @@ function Quiz({ words, allWords, script, onProgress, settings, stats, onRecord }
               )}
             </div>
             <button className="kd-btn kd-act" onClick={() => setIme(!ime)} style={{ marginTop: S[2] }}>
-              かな IME {ime ? "ON" : "OFF"}
+              <Mixed>かな IME {ime ? "ON" : "OFF"}</Mixed>
             </button>
           </>
         )}
@@ -673,7 +675,7 @@ function Quiz({ words, allWords, script, onProgress, settings, stats, onRecord }
                 background: judged.ok ? C.aux : C.stem, color: C.panel,
               }}>{judged.ok ? "CORRECT" : "NOT QUITE"}</span>
               {!isMean && !judged.ok && input.trim() && (
-                <span style={{ fontSize: T.sm, color: C.muted }}>you wrote <span style={{ fontFamily: MINCHO, fontSize: JP.sm, color: C.ink }}>{input.trim()}</span></span>
+                <span style={{ fontSize: T.sm, color: C.muted }}>you wrote <span lang="ja" style={{ fontFamily: MINCHO, fontSize: JP.sm, color: C.ink }}>{input.trim()}</span></span>
               )}
             </div>
             {isMean ? (
@@ -703,7 +705,7 @@ function Quiz({ words, allWords, script, onProgress, settings, stats, onRecord }
             </div>
             )}
             {!isMean && target.note && (
-              <div className="kd-note" style={{ marginTop: S[3], borderLeftColor: C.extra }}>{target.note}</div>
+              <div className="kd-note" style={{ marginTop: S[3], borderLeftColor: C.extra }}><Mixed>{target.note}</Mixed></div>
             )}
           </div>
         )}

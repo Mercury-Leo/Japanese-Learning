@@ -1,6 +1,7 @@
 import { C, MINCHO, MONO, T, JP, S } from "./theme.js";
 import { teRule } from "./engine.js";
 import { byRule } from "./stats.js";
+import { Mixed } from "./ui.jsx";
 
 /* The nine godan endings, in the order a 五段 table lists them. Each maps to one
    euphonic rule, so this grid is the whole class seen at once — the generalised
@@ -23,7 +24,7 @@ export default function ProgressView({ stats, words }) {
     return (
       <div style={{ maxWidth: 1120, margin: "0 auto", padding: S[4] }}>
         <div style={{ border: "1px solid " + C.rule, background: C.panel, padding: S[6] + S[2], textAlign: "center" }}>
-          <div style={{ fontFamily: MINCHO, fontSize: JP.display, color: C.rule }}>未</div>
+          <div lang="ja" style={{ fontFamily: MINCHO, fontSize: JP.display, color: C.rule }}>未</div>
           <div style={{ fontSize: T.base, color: C.muted, marginTop: S[2], lineHeight: 1.6 }}>
             Nothing drilled yet. Take a quiz and this fills in — accuracy lands
             against the grammar rule, not just the word.
@@ -48,15 +49,15 @@ export default function ProgressView({ stats, words }) {
 
       <div className="kd-head">
         <span className="kd-micro">By rule</span>
-        <span style={{ fontFamily: MINCHO, fontSize: T.sm, color: C.muted }}>弱点</span>
+        <span lang="ja" style={{ fontFamily: MINCHO, fontSize: T.sm, color: C.muted }}>弱点</span>
         <span className="kd-rail" />
       </div>
       <div style={{ display: "grid", gap: S[2], marginBottom: S[5] }}>
         {all.map((r) => (
           <div key={r.id} style={{ display: "flex", alignItems: "center", gap: S[3] }}>
             <span style={{ fontSize: T.sm, flex: "1 1 auto", minWidth: 0 }}>
-              {r.label}
-              {r.jp && <span style={{ fontFamily: MINCHO, color: C.muted, marginLeft: S[1] + 1 }}>{r.jp}</span>}
+              <Mixed>{r.label}</Mixed>
+              {r.jp && <span lang="ja" style={{ fontFamily: MINCHO, color: C.muted, marginLeft: S[1] + 1 }}>{r.jp}</span>}
             </span>
             {bar(r.pct)}
             <span style={{ fontFamily: MONO, fontSize: T.micro, color: C.muted }}>{r.pct}% · {r.n}</span>
@@ -66,7 +67,7 @@ export default function ProgressView({ stats, words }) {
 
       <div className="kd-head">
         <span className="kd-micro">Godan endings</span>
-        <span style={{ fontFamily: MINCHO, fontSize: T.sm, color: C.muted }}>五段</span>
+        <span lang="ja" style={{ fontFamily: MINCHO, fontSize: T.sm, color: C.muted }}>五段</span>
         <span className="kd-rail" />
       </div>
       <div style={{ display: "flex", flexWrap: "wrap", gap: S[2] }}>
@@ -75,7 +76,7 @@ export default function ProgressView({ stats, words }) {
           const p = r ? r.pct : null;
           return (
             <div key={k} style={{ textAlign: "center", width: 52 }}>
-              <div style={{
+              <div lang="ja" style={{
                 fontFamily: MINCHO, fontSize: JP.md, lineHeight: "44px", height: 44,
                 color: p === null ? C.muted : C.panel,
                 background: p === null ? "transparent" : p < 60 ? C.stem : C.aux,
@@ -87,8 +88,10 @@ export default function ProgressView({ stats, words }) {
         })}
       </div>
       <div style={{ fontSize: T.fine, color: C.muted, lineHeight: 1.6, marginTop: S[3] }}>
-        Endings sharing a rule share a score — う・つ・る all take って, and く・ぐ
-        both take い. A dash means you have not drilled that ending's て or た form yet.
+        <Mixed>
+          Endings sharing a rule share a score — う・つ・る all take って, and く・ぐ
+          both take い. A dash means you have not drilled that ending's て or た form yet.
+        </Mixed>
       </div>
     </div>
   );

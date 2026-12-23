@@ -40,17 +40,30 @@ export const APP_CSS = `
     border-left: 3px solid ${C.rule}; background: ${C.panelAlt};
     padding: ${P.btn}; font-size: ${T.sm}; line-height: 1.6;
   }
-  .kd-del { color: ${C.rule}; transition: color .15s; }
+  .kd-del { color: ${C.muted}; transition: color .15s; }
+  /* heard, not seen — see Word */
+  .kd-sr {
+    position: absolute; width: 1px; height: 1px; overflow: hidden;
+    clip-path: inset(50%); white-space: nowrap; user-select: none; -webkit-user-select: none;
+  }
 
   /* A row's actions are buttons inside a clickable row, so a press on one lit
      the whole row and read as a press on the row itself. The row hands its
      tint to whichever button the pointer is on and keeps it for its own
-     presses; the native tap flash goes, since :active now covers both. */
+     presses; the native tap flash goes, since :active now covers both.
+     .kd-open is left out of all that: pressing the word is pressing the row. */
   .kd-row { -webkit-tap-highlight-color: transparent; }
   .kd-row .kd-btn { transition: background .12s; }
   .kd-row:active { background: ${C.panelAlt}; }
-  .kd-row .kd-btn:active { background: ${C.panelAlt}; }
-  .kd-row:has(.kd-btn:active) { background: transparent; }
+  .kd-row .kd-btn:not(.kd-open):active { background: ${C.panelAlt}; }
+  .kd-row:has(.kd-btn:not(.kd-open):active) { background: transparent; }
+  .kd-open { padding: 0; text-align: left; }
+  /* The focus ring goes round what the key press will open. Inset, or the list's
+     own edge clips it. */
+  @supports selector(:has(a)) {
+    .kd-open:focus-visible { outline: none; }
+    .kd-row:has(.kd-open:focus-visible) { outline: 2px solid ${C.aux}; outline-offset: -2px; }
+  }
 
   /* ---- two tiers. The morpheme strip is the point of the app; before
      this everything shared one treatment and it had to compete with four
@@ -99,8 +112,8 @@ export const APP_CSS = `
     .kd-seg > .kd-form-chip:hover { background: ${C.panelAlt}; }
     .kd-tile:hover { transform: translateY(-2px); }
     .kd-row:hover { background: ${C.panelAlt}; }
-    .kd-row .kd-btn:hover { background: ${C.panelAlt}; }
-    .kd-row:has(.kd-btn:hover) { background: transparent; }
+    .kd-row .kd-btn:not(.kd-open):hover { background: ${C.panelAlt}; }
+    .kd-row:has(.kd-btn:not(.kd-open):hover) { background: transparent; }
     .kd-del:hover { color: ${C.stem}; }
   }
 

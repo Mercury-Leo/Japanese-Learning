@@ -1,6 +1,8 @@
 /* The artifact ran on Claude's window.storage. Outside it, localStorage does the
    same job — kept behind the same async shape so App.jsx is unchanged. */
 export const KEY = "kotoba-deck-v1";
+/* The original of a deck that would not read back — see readDeck in deck.js. */
+export const DKEY = "kotoba-deck-damaged-v1";
 export const SKEY = "kotoba-script-v1";
 export const GKEY = "kotoba-settings-v1";
 export const TKEY = "kotoba-theme-v1";
@@ -44,6 +46,24 @@ export function readBriefAt() {
 }
 export function writeBriefAt(t) {
   try { localStorage.setItem(BKEY, String(t)); } catch { /* session-only */ }
+}
+
+/* localStorage, reached for at call time: a browser that blocks site data throws on
+   the bare name, and readDeck is written to catch that. */
+export const shelf = {
+  getItem: (key) => localStorage.getItem(key),
+  setItem: (key, value) => localStorage.setItem(key, value),
+  removeItem: (key) => localStorage.removeItem(key),
+};
+
+/** Hand the learner a file. Throws where the browser will not allow it. */
+export function saveFile(name, content, type = "application/json") {
+  const url = URL.createObjectURL(new Blob([content], { type }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
 export const storage = {
