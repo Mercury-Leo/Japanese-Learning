@@ -73,7 +73,7 @@ const KATAKANA = {
   group: "Kana", title: "Katakana", jp: "片仮名", blind: true,
   cols: KANA_COLS,
   rows: KANA_ROWS.map((r) => ({ ...r, k: kata(r.k), cells: r.cells.map(kata) })),
-  note: "Cell for cell the same sounds as the chart above — only the shapes are new, which is what makes this one a table to drill rather than read. It is the script for loanwords (コーヒー), for onomatopoeia, for emphasis where English reaches for italics, and for plant and animal names in technical writing. The expensive confusions are the pairs that differ by the direction of a stroke: シ and ツ, ソ and ン, ク and ワ, コ and ユ, ス and ヌ — シ and ソ take their short strokes in from the left, ツ and ン from the top. ー is katakana's own mark and the one thing this grid cannot hold: it holds the vowel in front of it instead of adding a sound, so ラーメン is ramen with the a stretched. Spellings off the grid are ordinary here too, ヴ for v among them, and the ones built from a small kana are in the last chart on this page; ヲ, ヂ and ヅ are printed for completeness: you will meet them on old signage and almost nowhere else.",
+  note: "Cell for cell the same sounds as the chart above — only the shapes are new, which is what makes this one a table to drill rather than read. It is the script for loanwords (コーヒー), for onomatopoeia, for emphasis where English reaches for italics, and for plant and animal names in technical writing. The expensive confusions are the pairs a stroke apart: シ and ツ, ソ and ン, ク and ワ, コ and ユ, ス and ヌ. In the first two it is only the direction that differs — シ and ン take their short strokes in from the left, ツ and ソ from the top. ー is katakana's own mark and the one thing this grid cannot hold: it holds the vowel in front of it instead of adding a sound, so ラーメン is ramen with the a stretched. Spellings off the grid are ordinary here too, ヴ for v among them, and the ones built from a small kana are in the last chart on this page; ヲ, ヂ and ヅ are printed for completeness: you will meet them on old signage and almost nowhere else.",
 };
 
 /* 拗音. The い column is the only one that takes a small ゃゅょ, so this grid is
@@ -415,7 +415,7 @@ const COMPASS = {
     ["東西", "*とうざい", "east and west"],
     ["南北", "*なんぼく", "north and south"],
   ],
-  note: "Standing alone they are native words — ひがし, にし, みなみ, きた. Compound them and every one swaps to its Sino-Japanese reading: 北東 is ほくとう, never きたひがし. The vertical axis leads in a compound, the reverse of English: northeast is 北東, and 東北 — the same two kanji the other way round — is the Tōhoku region, not a direction. Reciting them, Japanese runs 東西南北: east, west, south, north. 東 turns up as とう in place names too, 東京 being the one everybody meets first.",
+  note: "Standing alone they are native words — ひがし, にし, みなみ, きた. Compound them and every one swaps to its Sino-Japanese reading: 北東 is ほくとう, not きたひがし. North or south leads in a compound, the same order as English: northeast is 北東, and 東北 — the same two kanji the other way round — nearly always means the Tōhoku region. Reciting them, Japanese runs 東西南北: east, west, south, north. 東 turns up as とう in place names too, 東京 being the one everybody meets first.",
 };
 
 /* Station signage, which is why it is a chart and not a vocabulary card: a large

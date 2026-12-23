@@ -9,7 +9,11 @@ import { C, MINCHO, MONO, T, JP, RUBY, S, P } from "./theme.js";
 import { detectType, TYPES } from "./engine.js";
 import { lookupWord } from "./api.js";
 import { JLPT } from "./settings.js";
-import { Word, Chip } from "./ui.jsx";
+import { Mixed, Word, Chip, onEnter } from "./ui.jsx";
+
+/* Most readings belong to one or two words; かく belongs to ten. The likely ones are
+   at the top, so the rest wait behind a button rather than pushing the form away. */
+const SHOWN = 5;
 
 const BLANK = { word: "", reading: "", meaning: "", type: "godan", typeTouched: false, jlpt: "", trans: "", common: null };
 
@@ -19,6 +23,7 @@ export default function AddWord({ onAdd, seed = "" }) {
   const [q2, setQ2] = useState(seed);
   const [looking, setLooking] = useState(false);
   const [hits, setHits] = useState(null);
+  const [all, setAll] = useState(false);
   const [lookErr, setLookErr] = useState(null);
   const [draft, setDraft] = useState(BLANK);
 
@@ -38,6 +43,7 @@ export default function AddWord({ onAdd, seed = "" }) {
     setLooking(true);
     setLookErr(null);
     setHits(null);
+    setAll(false);
     try {
       setHits(await lookupWord(q));
     } catch (e) {
@@ -82,7 +88,7 @@ export default function AddWord({ onAdd, seed = "" }) {
         <div style={{ display: "flex", gap: S[2] }}>
           <input className="kd-in" placeholder="iku · 行く · たべる" value={q2} autoFocus
             onChange={(e) => setQ2(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && runLookup()} />
+            onKeyDown={onEnter(runLookup)} />
           <button className="kd-btn" onClick={runLookup} disabled={looking || !q2.trim()}
             style={{
               background: looking || !q2.trim() ? C.rule : C.aux, color: C.panel,
@@ -98,29 +104,41 @@ export default function AddWord({ onAdd, seed = "" }) {
 
       {hits && hits.length === 0 && (
         <div style={{ fontSize: T.fine, color: C.muted, lineHeight: 1.5 }}>
-          No match for “{q2 || draft.word}”. Fill the fields in below instead.
+          No match for “<Mixed>{q2 || draft.word}</Mixed>”. Fill the fields in below instead.
+        </div>
+      )}
+
+      {hits && hits.length > 0 && hits[0].sure === false && (
+        <div style={{ fontSize: T.fine, color: C.muted, lineHeight: 1.5 }}>
+          No word matches “<Mixed>{q2}</Mixed>” exactly. These start the same way.
         </div>
       )}
 
       {hits && hits.length > 0 && (
         <div style={{ border: "1px solid " + C.ruleSoft }}>
-          {hits.map((c, i) => (
+          {(all ? hits : hits.slice(0, SHOWN)).map((c, i, list) => (
             <button key={i} className="kd-btn kd-row" onClick={() => useHit(c)}
               style={{
                 display: "block", width: "100%", textAlign: "left", padding: P.row,
-                borderBottom: i === hits.length - 1 ? "none" : "1px solid " + C.ruleSoft,
+                borderBottom: i === list.length - 1 ? "none" : "1px solid " + C.ruleSoft,
               }}>
               <div style={{ display: "flex", alignItems: "flex-end", gap: S[2] }}>
                 <span style={{ fontFamily: MINCHO, fontSize: JP.md }}>
                   <Word text={c.word} kana={c.reading} mode="furigana" ruby={RUBY.sm} />
                 </span>
                 <span style={{ fontFamily: MONO, fontSize: T.micro, letterSpacing: ".1em", color: C.aux, border: "1px solid " + C.aux, padding: P.tag }}>
-                  {TYPES.find((t) => t.id === c.type)?.label.toUpperCase()}
+                  <Mixed>{TYPES.find((t) => t.id === c.type)?.label.toUpperCase()}</Mixed>
                 </span>
               </div>
               <div style={{ fontSize: T.fine, color: C.muted, marginTop: S[1] }}>{c.meaning}</div>
             </button>
           ))}
+          {!all && hits.length > SHOWN && (
+            <button className="kd-btn" onClick={() => setAll(true)}
+              style={{ display: "block", width: "100%", textAlign: "left", padding: P.row, borderTop: "1px solid " + C.ruleSoft, fontSize: T.fine, color: C.aux }}>
+              Show {hits.length - SHOWN} more
+            </button>
+          )}
         </div>
       )}
 
@@ -133,7 +151,7 @@ export default function AddWord({ onAdd, seed = "" }) {
       <input className="kd-in" placeholder="Word — 行く" value={draft.word} onChange={(e) => updateDraft({ word: e.target.value })} />
       <input className="kd-in" placeholder="Reading in kana — いく" value={draft.reading} onChange={(e) => updateDraft({ reading: e.target.value })} />
       <input className="kd-in" placeholder="Meaning — to go" value={draft.meaning} onChange={(e) => updateDraft({ meaning: e.target.value })}
-        onKeyDown={(e) => e.key === "Enter" && addWord()} />
+        onKeyDown={onEnter(addWord)} />
       <div>
         <div className="kd-micro" style={{ letterSpacing: ".16em", marginBottom: S[1] }}>
           WORD CLASS {draft.typeTouched ? "" : "· detected"}

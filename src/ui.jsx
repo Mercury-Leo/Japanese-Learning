@@ -1,10 +1,27 @@
 /* Shared presentational parts. Nothing here reads storage, calls the network or
    knows what a view is: they take props and draw. Every other component file
    pulls from here, which is what keeps one chip from drifting into four. */
-import { useEffect, useRef } from "react";
+import { Children, useEffect, useRef } from "react";
+import { Trash2 } from "lucide-react";
 import { C, ROLE_COLOR, MINCHO, MONO, T, JP, RUBY, S, P } from "./theme.js";
 import { columns, GODAN, romaji, typeLabel } from "./engine.js";
 import { wordAccuracy } from "./stats.js";
+
+/* ============================================================
+   LANGUAGE
+   The page is English with Japanese all through it, and a screen reader picks its
+   voice from `lang`: unmarked, the English voice skips the Japanese or spells it.
+   Something wholly Japanese carries lang="ja" itself. This is for a label or a
+   sentence with Japanese part-way through it. One span around the lot, so it stays
+   a single item inside a flex row.
+   ============================================================ */
+const JAPANESE = /([\u3000-\u30ff\u3400-\u9fff\uff00-\uffef]+)/;
+
+function Mixed({ children }) {
+  const text = [].concat(children).join("");
+  if (!JAPANESE.test(text)) return text;
+  return <span>{text.split(JAPANESE).map((part, i) => (i % 2 ? <span key={i} lang="ja">{part}</span> : part))}</span>;
+}
 
 /* ============================================================
    SCRIPT RENDERING — furigana / kanji / kana
@@ -18,10 +35,16 @@ function Word({ text, kana, mode, ruby = RUBY.md, rubyColor = C.muted, reserve =
      baseline, which with furigana on is the ruby — so a gloss set `baseline`
      beside a word rode up level with the kana instead of sitting on the kanji.
      An inline-block hands out its LAST line's. Same box, same size. */
+  /* The columns are for the eye. Read aloud in order they come out as た・食・べる,
+     so a screen reader is given the word whole and skips them. `lang` goes on the
+     glyphs and not on the box: it picks the fallback font, and the box takes its
+     line height from that. */
+  const split = cols.length > 1 || showRuby;
   return (
-    <span style={{ display: "inline-block", whiteSpace: "nowrap" }}>
+    <span style={{ display: "inline-block", whiteSpace: "nowrap", position: "relative" }}>
+      {split && <span className="kd-sr" lang="ja">{cols.map((c) => c.base).join("")}</span>}
       {cols.map((c, i) => (
-        <span key={i} style={{ display: "inline-block", textAlign: "center", verticalAlign: "baseline" }}>
+        <span key={i} lang="ja" aria-hidden={split || undefined} style={{ display: "inline-block", textAlign: "center", verticalAlign: "baseline" }}>
           {showRuby && (
             <span style={{ display: "block", fontSize: ruby, lineHeight: 1.1, height: "1.25em", color: rubyColor, whiteSpace: "nowrap", letterSpacing: ".02em" }}>
               {c.ruby || "\u00a0"}
@@ -33,6 +56,16 @@ function Word({ text, kana, mode, ruby = RUBY.md, rubyColor = C.muted, reserve =
     </span>
   );
 }
+
+/* ============================================================
+   ENTER
+   On a Japanese keyboard the first Enter accepts the conversion on offer, and
+   submitting on it sends a half-typed answer. `isComposing` says so everywhere but
+   Safari, which ends the composition first and leaves only the key code, 229.
+   ============================================================ */
+const onEnter = (submit) => (e) => {
+  if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) submit();
+};
 
 /* ============================================================
    五段 ladder — the literal "five rows" a godan stem walks through
@@ -53,7 +86,7 @@ function Ladder({ row, active }) {
         const on = c.k === active;
         return (
           <div key={c.tag} style={{ textAlign: "center", width: 34 }}>
-            <div
+            <div lang="ja"
               style={{
                 fontFamily: MINCHO, fontSize: JP.md, lineHeight: "34px", height: 34,
                 color: on ? C.panel : C.muted,
@@ -99,7 +132,7 @@ function Strip({ segs, script, size = JP.strip, ruby = RUBY.strip, onPick, activ
                 marginTop: S[1],
                 color: on ? C.panel : col, background: on ? col : "transparent",
                 border: "1px solid " + col,
-              }}>{s.gloss}</div>
+              }}><Mixed>{s.gloss}</Mixed></div>
             )}
           </Tag>
         );
@@ -113,6 +146,7 @@ function Strip({ segs, script, size = JP.strip, ruby = RUBY.strip, onPick, activ
    CHIP — the app's one toggle. Selected is a filled accent, unselected is
    an outline. Used for forms, presets, word classes, filters and quiz
    options, which between them had four different paddings before this.
+   Its text goes through Mixed because the labels do mix: て-form, する verb.
    ============================================================ */
 function Chip({ on, onClick, accent = C.aux, ink = false, className = "", style, children, ...rest }) {
   const fill = ink ? C.ink : accent;
@@ -124,7 +158,71 @@ function Chip({ on, onClick, accent = C.aux, ink = false, className = "", style,
         color: on ? C.panel : C.ink,
         padding: P.chip, fontSize: T.fine, textAlign: "left",
         ...style,
-      }} {...rest}>{children}</button>
+      }} {...rest}>{Children.map(children, (c) => (typeof c === "string" ? <Mixed>{c}</Mixed> : c))}</button>
+  );
+}
+
+/* ============================================================
+   ROWS
+   A row opens on a click anywhere in it, which a keyboard cannot do. The word is
+   therefore a real button. It has no handler: pressing it is a click, and the click
+   reaches the row like any other. Wrapping the whole row in a button instead would
+   put the play and delete buttons inside one, which is not allowed.
+   ============================================================ */
+function RowWord({ current, ...word }) {
+  return (
+    <button className="kd-btn kd-open" aria-current={current ? "true" : undefined}>
+      <Word {...word} ruby={RUBY.sm} />
+    </button>
+  );
+}
+
+function DeckRow({ word: w, on, script, onOpen, onDelete }) {
+  return (
+    <div className="kd-row" onClick={onOpen}
+      style={{
+        display: "flex", alignItems: "center", gap: S[3], padding: P.row, cursor: "pointer",
+        borderBottom: "1px solid " + C.ruleSoft,
+        borderLeft: "3px solid " + (on ? C.stem : "transparent"),
+        background: on ? C.panelAlt : "transparent",
+      }}>
+      <div style={{ minWidth: 0, flex: 1 }}>
+        <div style={{ fontFamily: MINCHO, fontSize: JP.md }}>
+          <RowWord current={on} text={w.word} kana={w.reading} mode={script} rubyColor={on ? C.stem : C.muted} />
+        </div>
+        <div style={{ fontFamily: MONO, fontSize: T.micro, color: C.muted, letterSpacing: ".05em", marginTop: 1 }}>
+          {romaji(w.reading)} · <span lang="ja">{typeLabel(w.type)}</span>
+        </div>
+        {w.meaning && <div style={{ fontSize: T.fine, color: C.muted, marginTop: 2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{w.meaning}</div>}
+      </div>
+      <button className="kd-btn kd-del" title={"Delete " + w.word}
+        onClick={(e) => { e.stopPropagation(); onDelete(); }}
+        style={{ padding: S[1] + 2, margin: -2, lineHeight: 0 }}>
+        <Trash2 size={13} />
+      </button>
+    </div>
+  );
+}
+
+/* ============================================================
+   NOTICE
+   Something about the learner's data that needs them. It stays put until the
+   cause is gone — a toast that fades is how a failed save goes unnoticed.
+   ============================================================ */
+function Notice({ title, children, actions = [] }) {
+  return (
+    <div className="kd-note" role="alert" style={{ borderLeftColor: C.stem, color: C.ink }}>
+      <div className="kd-micro" style={{ color: C.stem }}>{title}</div>
+      <div style={{ marginTop: S[1] }}>{children}</div>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: S[2], marginTop: S[2] }}>
+        {actions.map(([label, onClick]) => (
+          <button key={label} className="kd-btn" onClick={onClick}
+            style={{ border: "1px solid " + C.ink, background: C.panel, color: C.ink, padding: P.btn, fontSize: T.fine }}>
+            {label}
+          </button>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -151,6 +249,10 @@ function useModalDismiss(onClose) {
   }, []);
 }
 
+/* Focus for a dialog that can be taller than the screen. autoFocus would scroll to
+   the button, which is the last thing in it, and the list would open at its end. */
+const focusInPlace = (button) => button?.focus({ preventScroll: true });
+
 function ConfirmModal({ eyebrow, stat, statLabel, body, confirmLabel, cancelLabel, onConfirm, onCancel }) {
   useModalDismiss(onCancel);
 
@@ -161,8 +263,8 @@ function ConfirmModal({ eyebrow, stat, statLabel, body, confirmLabel, cancelLabe
 
         {stat && (
           <div style={{ display: "flex", alignItems: "baseline", gap: S[2], marginTop: S[3] }}>
-            <span style={{ fontFamily: MINCHO, fontSize: JP.figure, lineHeight: 1, color: C.ink }}>{stat}</span>
-            <span className="kd-micro" style={{ letterSpacing: ".16em" }}>{statLabel}</span>
+            <span style={{ fontFamily: MINCHO, fontSize: JP.figure, lineHeight: 1, color: C.ink }}><Mixed>{stat}</Mixed></span>
+            <span className="kd-micro" style={{ letterSpacing: ".16em" }}><Mixed>{statLabel}</Mixed></span>
           </div>
         )}
 
@@ -208,13 +310,13 @@ function WhatsNew({ version, entries, onClose }) {
             )}
             <ul style={{ margin: many ? S[2] + "px 0 0" : 0, paddingLeft: 18, fontSize: T.base, lineHeight: 1.6, color: C.ink }}>
               {entry.changes.map((change, i) => (
-                <li key={i} style={{ marginTop: i ? S[2] : 0 }}>{change}</li>
+                <li key={i} style={{ marginTop: i ? S[2] : 0 }}><Mixed>{change}</Mixed></li>
               ))}
             </ul>
           </div>
         ))}
 
-        <button className="kd-btn" onClick={onClose} autoFocus
+        <button className="kd-btn" onClick={onClose} ref={focusInPlace}
           style={{ width: "100%", marginTop: S[4], background: C.stem, color: C.panel, padding: P.wide, fontSize: T.base }}>
           Got it
         </button>
@@ -249,7 +351,7 @@ function Brief({ days, count, script, stats, onDrill, onClose }) {
                       <Word text={w.word} kana={w.reading} mode={script} />
                     </span>
                     <span style={{ fontSize: T.sm, color: C.ink, flex: "1 1 120px", minWidth: 0 }}>{w.meaning}</span>
-                    <span style={{ fontFamily: MINCHO, fontSize: T.fine, color: C.aux }}>{typeLabel(w.type)}</span>
+                    <span lang="ja" style={{ fontFamily: MINCHO, fontSize: T.fine, color: C.aux }}>{typeLabel(w.type)}</span>
                     {a.n > 0 && (
                       <span style={{ fontFamily: MONO, fontSize: T.micro, color: a.ok * 10 < a.n * 6 ? C.stem : C.aux }}>
                         {a.ok}/{a.n}
@@ -269,7 +371,7 @@ function Brief({ days, count, script, stats, onDrill, onClose }) {
             style={{ flex: 1, background: C.stem, color: C.panel, padding: P.wide, fontSize: T.base }}>
             Drill these
           </button>
-          <button className="kd-btn" onClick={onClose} autoFocus
+          <button className="kd-btn" onClick={onClose} ref={focusInPlace}
             style={{ flex: 1, border: "1px solid " + C.ink, background: C.panel, color: C.ink, padding: P.wide, fontSize: T.base }}>
             Done
           </button>
@@ -279,4 +381,4 @@ function Brief({ days, count, script, stats, onDrill, onClose }) {
   );
 }
 
-export { Word, Ladder, Strip, Chip, ConfirmModal, WhatsNew, Brief };
+export { onEnter, Mixed, Word, Ladder, Strip, Chip, RowWord, DeckRow, Notice, ConfirmModal, WhatsNew, Brief };

@@ -2,9 +2,9 @@ import { useState, useRef } from "react";
 import { Download, Upload } from "lucide-react";
 
 import { C, S } from "./theme.js";
-import { TYPES, detectType } from "./engine.js";
+import { cleanWord, deckFile } from "./deck.js";
 import { mergeStored } from "./stats.js";
-import { JLPT } from "./settings.js";
+import { saveFile } from "./storage.js";
 
 /* ============================================================
    EXPORT / IMPORT
@@ -14,14 +14,8 @@ function DeckTools({ words, stats, onImport }) {
   const fileRef = useRef(null);
 
   function exportDeck() {
-    const payload = JSON.stringify({ format: "kotoba-deck", version: 1, exportedAt: new Date().toISOString(), words, stats }, null, 2);
     try {
-      const url = URL.createObjectURL(new Blob([payload], { type: "application/json" }));
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "kotoba-deck.json";
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 2000);
+      saveFile("kotoba-deck.json", deckFile(words, stats));
       setNote({ kind: "ok", text: "Saved kotoba-deck.json with " + words.length + " entries." });
     } catch {
       setNote({ kind: "bad", text: "This browser blocked the download. Copy the JSON instead." });
@@ -29,9 +23,8 @@ function DeckTools({ words, stats, onImport }) {
   }
 
   async function copyDeck() {
-    const payload = JSON.stringify({ format: "kotoba-deck", version: 1, words, stats }, null, 2);
     try {
-      await navigator.clipboard.writeText(payload);
+      await navigator.clipboard.writeText(deckFile(words, stats));
       setNote({ kind: "ok", text: "Deck JSON copied to the clipboard." });
     } catch {
       setNote({ kind: "bad", text: "Clipboard access was refused. Use Export instead." });
@@ -47,20 +40,10 @@ function DeckTools({ words, stats, onImport }) {
         const parsed = JSON.parse(String(reader.result));
         const incoming = Array.isArray(parsed) ? parsed : parsed.words;
         if (!Array.isArray(incoming)) throw new Error("shape");
-        const clean = incoming
-          .filter((w) => w && typeof w.word === "string" && w.word.trim())
-          .map((w) => ({
-            id: "i" + Math.random().toString(36).slice(2, 9),
-            word: String(w.word).trim(),
-            reading: String(w.reading || w.word).trim(),
-            meaning: String(w.meaning || ""),
-            type: TYPES.some((t) => t.id === w.type) ? w.type : detectType(w.word, w.reading || w.word),
-            examples: Array.isArray(w.examples) ? w.examples.slice(0, 5) : undefined,
-            addedAt: Number(w.addedAt) || Date.now(),
-            ...(JLPT.includes(w.jlpt) ? { jlpt: w.jlpt } : {}),
-            ...(["trans", "intrans", "na"].includes(w.trans) ? { trans: w.trans } : {}),
-            ...(typeof w.common === "boolean" ? { common: w.common } : {}),
-          }));
+        /* The same gate the stored deck goes through. The id is always new, so an
+           import can never collide with a word already here. */
+        const clean = incoming.map(cleanWord).filter(Boolean)
+          .map((w) => ({ addedAt: Date.now(), ...w, id: "i" + Math.random().toString(36).slice(2, 9) }));
         if (!clean.length) throw new Error("empty");
         /* Sanitised through the same gate as stored values — an import file is just as
            untrusted as localStorage. */

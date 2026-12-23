@@ -2,7 +2,7 @@ import { C, MINCHO, MONO, T, S, P, THEMES } from "./theme.js";
 import { TYPES, MODS, GROUPS, typeLabel, FORM_HINT } from "./engine.js";
 import { allForms, PRESET_NAMES, applyPreset, contentOf, isContentPatch, sameContent, JLPT, SCRIPTS } from "./settings.js";
 import { getKey, setKey } from "./api.js";
-import { Chip } from "./ui.jsx";
+import { Chip, Mixed } from "./ui.jsx";
 
 function Section({ label, onAll, onNone, children }) {
   return (
@@ -32,11 +32,11 @@ function Options({ items, on, onToggle }) {
         }}>
           <Chip on={on(it.id)} onClick={() => onToggle(it.id)} style={{ flex: "0 0 170px" }}>
             {it.label}
-            <span style={{ fontFamily: MONO, fontSize: T.micro, marginLeft: S[1], opacity: .7 }}>{it.jp}</span>
+            <span lang="ja" style={{ fontFamily: MONO, fontSize: T.micro, marginLeft: S[1], opacity: .7 }}>{it.jp}</span>
           </Chip>
           {/* No offset: the explanation's first line starts level with the chip's
               top edge, so the two columns begin on the same line. */}
-          <span style={{ flex: "1 1 150px", fontSize: T.fine, color: C.muted, lineHeight: 1.5 }}>{it.hint}</span>
+          <span style={{ flex: "1 1 150px", fontSize: T.fine, color: C.muted, lineHeight: 1.5 }}><Mixed>{it.hint}</Mixed></span>
         </div>
       ))}
     </div>
@@ -162,7 +162,7 @@ export default function SettingsView({ settings, onChange, wordCount, formCount,
             }} />
           <div style={{ fontSize: T.fine, color: C.muted, lineHeight: 1.6, marginTop: S[2] }}>
             Optional. Lookup uses the built-in JMdict dictionary and needs no key — a key only
-            adds example sentences, and lookup for words outside the common 26,000. Stored on
+            adds example sentences, and lookup by an English word. Stored on
             this device, not in the deck you export. Anyone with this phone unlocked can read it
             back, so use a key you can revoke.
           </div>

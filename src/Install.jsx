@@ -10,6 +10,7 @@ import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import { C, T, S } from "./theme.js";
 import { IKEY } from "./storage.js";
+import { Mixed } from "./ui.jsx";
 
 const wasDismissed = () => {
   try { return localStorage.getItem(IKEY) === "1"; } catch { return false; }
@@ -50,9 +51,11 @@ export default function Install({ offset = false }) {
         <span className="kd-micro" style={{ letterSpacing: ".16em", color: C.stem, paddingTop: 2, flexShrink: 0 }}>INSTALL</span>
         <div style={{ flex: 1 }}>
           <div style={{ fontSize: T.sm, lineHeight: 1.55 }}>
-            {evt
-              ? "言葉帳 installs as an app — own window, works offline, no store."
-              : "Add 言葉帳 to your home screen from the Share menu to use it as an app, offline."}
+            <Mixed>
+              {evt
+                ? "言葉帳 installs as an app — own window, works offline, no store."
+                : "Add 言葉帳 to your home screen from the Share menu to use it as an app, offline."}
+            </Mixed>
           </div>
           {evt && (
             <button className="kd-btn" onClick={() => { evt.prompt(); setEvt(null); }}

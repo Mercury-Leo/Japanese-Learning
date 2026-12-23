@@ -9,6 +9,20 @@
    version it cannot describe. */
 export const CHANGELOG = [
   {
+    version: "0.8.0",
+    changes: [
+      "Charts have a Kana tab: hiragana, katakana, and the small ゃゅょ in both, each with its own drill.",
+      "Several common words were conjugated wrongly and are right now, ある → ない, いらっしゃる → いらっしゃいます, 持ってくる → 持ってきます and かっこいい → かっこよくない among them.",
+      "Two chart notes were wrong. シ and ン take their short strokes from the left, ツ and ソ from the top; and 北東 names north before east, just as English does.",
+      "Look up finds loanwords from romaji or hiragana, so terebi and てれび both reach テレビ. It shows every match with everyday words first, and recognises far more conjugated forms.",
+      "The quiz tells きて from 聞いて, and Drill these asks what a word means even when only one is new.",
+      "On a Japanese keyboard, the Enter that accepts a conversion no longer submits your answer.",
+      "A deck that is damaged keeps every word that can still be read, and the app says so when a change could not be saved.",
+      "The app opens offline after a single visit. The dictionary joins it the first time you open the add-word panel.",
+      "Every word in the deck and Vocab opens from the keyboard, and screen readers are told which text is Japanese.",
+    ],
+  },
+  {
     version: "0.7.0",
     changes: [
       "The Verbs tab runs dictionary, て, ない and たい now: each form gets a godan table and a table for the verbs its ending cannot predict.",

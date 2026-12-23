@@ -5,14 +5,17 @@
 import { readFileSync, readdirSync } from "node:fs";
 import {
   romaji, toKana, settleKana, conjugate, detectType,
-  stackInit, stackApply, answerMatches, columns, formText, meaningItems, cardItems,
+  stackInit, stackApply, stackMods, answerMatches, columns, formText, formKana, meaningItems, cardItems,
   teRule, SEED, TYPES, GODAN,
 } from "../src/engine.js";
 import { allForms, DEFAULTS, PRESETS, applyPreset, mergeSettings, visibleForms, visibleMods, wordInScope, contentOf, isContentPatch, sameContent } from "../src/settings.js";
-import { tagsFromLookup, candidateWithTags, rankMatches } from "../src/api.js";
+import { tagsFromLookup, candidateWithTags, rankMatches, lookupWord, fetchExamples } from "../src/api.js";
+import { FIRST, IN_KANA } from "../src/everyday.js";
 import { CHARTS, GAP, GROUPS, cell, chartItems, quizQueue, read as chartRomaji } from "../src/charts.js";
 import { EMPTY, MEANING, wordKey, record, statFor, ruleKey, byRule, wordAccuracy, totals, mergeStats, mergeStored } from "../src/stats.js";
 import { newSince, briefCount } from "../src/brief.js";
+import { cleanWord, salvage, readDeck } from "../src/deck.js";
+import { CHANGELOG } from "../src/changelog.js";
 
 let pass = 0, fail = 0;
 const eq = (got, want, label) => {
@@ -39,12 +42,104 @@ eq(form(W("いい", "いい", "i-adj"), "ta"), "よかった", "いい borrows �
 eq(form(W("勉強する", "べんきょうする", "suru"), "pot"), "勉強できる", "する potential is できる");
 eq(form(W("来る", "くる", "kuru"), "imp"), "来い", "来る imperative is 来い, not 来ろ");
 
+/* ---------------- irregular conjugation ---------------- */
+group("irregular conjugation");
+/* The words the regular rules get wrong. Reading as well as spelling, because the
+   compound 来る verbs were right in kanji and wrong in furigana. */
+const irregular = (word, reading, type, forms) => {
+  const w = W(word, reading, type);
+  for (const [id, want] of Object.entries(forms)) {
+    const f = conjugate(w).find((x) => x.id === id);
+    eq(f ? formText(f) + " " + formKana(f) : "(missing)", want, `${word} (${reading}) · ${id}`);
+  }
+};
+const lacks = (word, reading, type, ids) => {
+  const have = conjugate(W(word, reading, type)).map((f) => f.id);
+  for (const id of ids) eq(have.includes(id), false, `${word} has no ${id} form`);
+};
+
+// ある has no ない form of its own, and none of the derived verbs exist.
+irregular("ある", "ある", "godan", { nai: "ない ない", nakatta: "なかった なかった", masu: "あります あります", te: "あって あって", ba: "あれば あれば" });
+irregular("有る", "ある", "godan", { nai: "ない ない", masen: "有りません ありません" });
+irregular("人気がある", "にんきがある", "godan", { nai: "人気がない にんきがない", nakatta: "人気がなかった にんきがなかった" });
+lacks("ある", "ある", "godan", ["teiru", "teimasu", "pot", "pass", "caus"]);
+
+// The honorifics take い where every other る verb takes り — but only before ます.
+irregular("下さる", "くださる", "godan", { masu: "下さいます くださいます", mashita: "下さいました くださいました", imp: "下さい ください", nai: "下さらない くださらない", te: "下さって くださって" });
+irregular("いらっしゃる", "いらっしゃる", "godan", { masu: "いらっしゃいます いらっしゃいます", masen: "いらっしゃいません いらっしゃいません", imp: "いらっしゃい いらっしゃい", tai: "いらっしゃりたい いらっしゃりたい" });
+irregular("為さる", "なさる", "godan", { masu: "為さいます なさいます", imp: "為さい なさい" });
+irregular("仰る", "おっしゃる", "godan", { mashou: "仰いましょう おっしゃいましょう", masendeshita: "仰いませんでした おっしゃいませんでした" });
+irregular("御座る", "ござる", "godan", { masu: "御座います ございます" });
+irregular("帰る", "かえる", "godan", { masu: "帰ります かえります", imp: "帰れ かえれ" });
+
+// 問う and 請う keep their う; 行く read ゆく still says いって.
+irregular("問う", "とう", "godan", { te: "問うて とうて", ta: "問うた とうた", teiru: "問うている とうている", nai: "問わない とわない" });
+irregular("請う", "こう", "godan", { te: "請うて こうて" });
+irregular("思う", "おもう", "godan", { te: "思って おもって" });
+irregular("行く", "ゆく", "godan", { te: "行って いって", ta: "行った いった", masu: "行きます ゆきます", nai: "行かない ゆかない" });
+irregular("連れてゆく", "つれてゆく", "godan", { te: "連れていって つれていって" });
+
+// くれる drops its ろ. 暮れる and 遅れる do not.
+irregular("くれる", "くれる", "ichidan", { imp: "くれ くれ", nai: "くれない くれない" });
+irregular("呉れる", "くれる", "ichidan", { imp: "呉れ くれ" });
+irregular("暮れる", "くれる", "ichidan", { imp: "暮れろ くれろ" });
+irregular("おくれる", "おくれる", "ichidan", { imp: "おくれろ おくれろ" });
+
+// A compound 来る verb used to lose everything in front of the くる.
+irregular("持ってくる", "もってくる", "kuru", { dict: "持ってくる もってくる", masu: "持ってきます もってきます", nai: "持ってこない もってこない", te: "持ってきて もってきて", imp: "持ってこい もってこい", ba: "持ってくれば もってくれば" });
+irregular("連れて来る", "つれてくる", "kuru", { dict: "連れて来る つれてくる", masu: "連れて来ます つれてきます", nai: "連れて来ない つれてこない" });
+irregular("来る", "くる", "kuru", { masu: "来ます きます", teimasu: "来ています きています" });
+irregular("くる", "くる", "kuru", { nai: "こない こない" });
+
+irregular("勉強する", "べんきょうする", "suru", { teimasu: "勉強しています べんきょうしています" });
+// 愛する went godan everywhere but the dictionary form; 接する did not, and neither says できる.
+irregular("愛する", "あいする", "suru", { dict: "愛する あいする", nai: "愛さない あいさない", nakatta: "愛さなかった あいさなかった", vol: "愛そう あいそう", imp: "愛せ あいせ", pot: "愛せる あいせる", masu: "愛します あいします", te: "愛して あいして", ba: "愛すれば あいすれば", pass: "愛される あいされる", caus: "愛させる あいさせる" });
+irregular("接する", "せっする", "suru", { nai: "接しない せっしない", vol: "接しよう せっしよう" });
+lacks("接する", "せっする", "suru", ["pot"]);
+irregular("恋する", "こいする", "suru", { nai: "恋しない こいしない", pot: "恋できる こいできる" });
+
+// いい borrows よ inside a longer adjective too. かわいい only looks like one.
+irregular("いい", "いい", "i-adj", { dict: "いい いい", nai: "よくない よくない", sou: "よさそう よさそう", adv: "よく よく" });
+irregular("良い", "よい", "i-adj", { sou: "良さそう よさそう", ta: "良かった よかった" });
+irregular("良い", "いい", "i-adj", { dict: "良い いい", nai: "良くない よくない" });
+irregular("格好いい", "かっこいい", "i-adj", { dict: "格好いい かっこいい", nai: "格好よくない かっこよくない", ta: "格好よかった かっこよかった", te: "格好よくて かっこよくて", desu: "格好いいです かっこいいです", sou: "格好よさそう かっこよさそう" });
+irregular("かっこいい", "かっこいい", "i-adj", { nai: "かっこよくない かっこよくない" });
+irregular("気持ち良い", "きもちいい", "i-adj", { nai: "気持ち良くない きもちよくない" });
+irregular("心地よい", "ここちよい", "i-adj", { sou: "心地よさそう ここちよさそう" });
+irregular("可愛い", "かわいい", "i-adj", { nai: "可愛くない かわいくない", sou: "可愛そう かわいそう" });
+irregular("かわいい", "かわいい", "i-adj", { nai: "かわいくない かわいくない" });
+irregular("強い", "つよい", "i-adj", { sou: "強そう つよそう" });
+irregular("つよい", "つよい", "i-adj", { sou: "つよそう つよそう" });
+// ない takes さ before そう when it is the word 無い, not when it is only an ending.
+irregular("ない", "ない", "i-adj", { sou: "なさそう なさそう", ta: "なかった なかった" });
+irregular("無い", "ない", "i-adj", { sou: "無さそう なさそう" });
+irregular("仕方ない", "しかたない", "i-adj", { sou: "仕方なさそう しかたなさそう" });
+irregular("危ない", "あぶない", "i-adj", { sou: "危なそう あぶなそう" });
+irregular("少ない", "すくない", "i-adj", { sou: "少なそう すくなそう" });
+
 /* ---------------- word class detection ---------------- */
 group("class detection");
 eq(detectType("学生", "がくせい"), "noun", "kanji-final word is not an い-adjective");
 eq(detectType("高い", "たかい"), "i-adj", "trailing kana い means い-adjective");
 eq(detectType("帰る", "かえる"), "godan", "帰る is godan despite the える ending");
 eq(detectType("食べる", "たべる"), "ichidan", "食べる is ichidan");
+/* Ending in the sound くる or する is not being 来る or する: 作る went into decks as
+   an irregular verb and came out as 作ない. */
+const detects = (want, ...list) => {
+  for (const [word, reading] of list) eq(detectType(word, reading), want, `${word} (${reading}) is ${want}`);
+};
+detects("godan", ["作る", "つくる"], ["送る", "おくる"], ["贈る", "おくる"], ["繰る", "くる"], ["つくる", "つくる"], ["おくる", "おくる"],
+  ["刷る", "する"], ["擦る", "こする"], ["こする", "こする"], ["揺する", "ゆする"]);
+detects("kuru", ["来る", "くる"], ["くる", "くる"], ["来る", ""], ["持ってくる", "もってくる"], ["連れて来る", "つれてくる"], ["もってくる", "もってくる"]);
+detects("suru", ["する", "する"], ["勉強する", "べんきょうする"], ["愛する", "あいする"]);
+// The kanji settles what the reading alone cannot: 着る and 切る are both きる.
+detects("ichidan", ["着る", "きる"], ["変える", "かえる"], ["閉める", "しめる"], ["見る", "みる"], ["寝る", "ねる"], ["出来る", "できる"],
+  ["信じる", "しんじる"], ["いる", "いる"], ["居る", "いる"], ["しめる", "しめる"]);
+detects("godan", ["切る", "きる"], ["要る", "いる"], ["湿る", "しめる"], ["練る", "ねる"], ["混じる", "まじる"], ["遮る", "さえぎる"], ["返る", "かえる"], ["しゃべる", "しゃべる"]);
+// Nothing in the spelling makes テレビ a な-adjective, and no い-adjective ends えい.
+detects("noun", ["テレビ", "テレビ"], ["りんご", "りんご"], ["コーヒー", "コーヒー"], ["せんせい", "せんせい"], ["とけい", "とけい"]);
+detects("na-adj", ["静か", "しずか"], ["賑やか", "にぎやか"], ["きれい", "きれい"], ["嫌い", "きらい"], ["きらい", "きらい"]);
+detects("i-adj", ["かわいい", "かわいい"], ["いい", "いい"], ["おもしろい", "おもしろい"]);
 
 /* ---------------- furigana alignment ---------------- */
 group("furigana");
@@ -83,6 +178,27 @@ eq(chain(W("勉強する", "べんきょうする", "suru"), "pot", "neg", "poli
 eq(chain(W("高い", "たかい", "i-adj"), "polite").segs.map((s) => s.text).join(""),
    "高いです", "い-adjective keeps its い before です");
 eq(chain(W("行く", "いく", "godan"), "polite").cls, "closed", "ます closes the chain");
+/* The builder draws on the same irregular rules as the form table. When it had
+   its own copy, a word could be right in one panel and wrong in the other. */
+const built = (st) => st.segs.map((s) => s.text).join("") + " " + st.segs.map((s) => s.kana).join("");
+eq(built(chain(W("ある", "ある", "godan"), "neg", "past")), "なかった なかった", "ある negates to bare ない");
+eq(built(chain(W("持ってくる", "もってくる", "kuru"), "neg")), "持ってこない もってこない", "a compound 来る keeps its prefix");
+eq(built(chain(W("いらっしゃる", "いらっしゃる", "godan"), "polite")), "いらっしゃいます いらっしゃいます", "honorific ます");
+eq(built(chain(W("問う", "とう", "godan"), "te")), "問うて とうて", "問う keeps its う");
+eq(built(chain(W("行く", "ゆく", "godan"), "past")), "行った いった", "ゆく goes back to い");
+eq(built(chain(W("愛する", "あいする", "suru"), "neg")), "愛さない あいさない", "愛する negates like a godan verb");
+eq(built(chain(W("格好いい", "かっこいい", "i-adj"), "neg", "past")), "格好よくなかった かっこよくなかった", "よ survives inside a compound");
+// A modifier that would repeat itself is not on offer: no 食べていている, no 食べられられる.
+const offers = (w, ...mods) => stackMods(chain(w, ...mods)).map((m) => m.id);
+const eatV = W("食べる", "たべる", "ichidan");
+eq(offers(eatV).join(), "caus,pass,pot,prog,tai,neg,past,polite,te", "a bare verb takes everything");
+eq(offers(eatV, "prog").includes("prog"), false, "no 食べていている");
+eq(offers(eatV, "pot").some((m) => ["caus", "pass", "pot", "tai"].includes(m)), false, "nothing derived sits on a potential");
+eq(offers(eatV, "pass").some((m) => ["caus", "pass", "pot"].includes(m)), false, "no 食べられられる");
+eq(offers(eatV, "caus").includes("pass"), true, "食べさせられる is real");
+eq(offers(eatV, "caus", "pass").includes("tai"), true, "and so is 食べさせられたい");
+eq(offers(W("ある", "ある", "godan")).join(), "tai,neg,past,polite,te", "ある has no derived verbs to stack");
+eq(built(chain(eatV, "prog", "prog")), "食べている たべている", "applying one anyway changes nothing");
 
 /* ---------------- answer matching ---------------- */
 group("answer matching");
@@ -96,6 +212,39 @@ eq(answerMatches("takakatta", takakatta), true, "lenient romanisation");
 eq(answerMatches("takakata", takakatta), false, "gemination is not collapsed");
 const hanasu = conjugate(W("話す", "はなす", "godan")).find((f) => f.id === "masu");
 eq(answerMatches("hanasimasu", hanasu), true, "si and shi both accepted");
+
+/* A long vowel is part of the answer. These all used to be marked right. */
+const graded = (word, reading, type, id, ok, ...answers) => {
+  const f = conjugate(W(word, reading, type)).find((x) => x.id === id);
+  for (const x of answers) eq(answerMatches(x, f), ok, `${ok ? "accepts" : "rejects"} ${x} for ${formText(f)}`);
+};
+graded("聞く", "きく", "godan", "te", false, "きて", "kite");
+graded("聞く", "きく", "godan", "te", true, "きいて", "kiite", "聞いて", "kīte");
+graded("聞く", "きく", "godan", "ta", false, "きた");
+graded("飲む", "のむ", "godan", "vol", false, "のも", "nomo");
+graded("飲む", "のむ", "godan", "vol", true, "のもう", "nomou", "nomō", "nomoo");
+graded("食べる", "たべる", "ichidan", "vol", false, "たべよ");
+graded("飲む", "のむ", "godan", "mashou", false, "のみましょ");
+graded("大きい", "おおきい", "i-adj", "dict", false, "おき", "おおき");
+graded("大きい", "おおきい", "i-adj", "dict", true, "おおきい", "ookii", "ōkii");
+// A katakana long mark is the vowel it lengthens, however it was typed.
+graded("ビール", "ビール", "noun", "desu", true, "ビールです", "びいるです", "bi-rudesu", "biirudesu");
+graded("ビール", "ビール", "noun", "desu", false, "びるです");
+graded("コーヒー", "コーヒー", "noun", "da", true, "こーひーだ", "koohiida", "kōhīda");
+graded("パーティー", "パーティー", "noun", "da", true, "pa-ti-da");
+/* The romaji under a word is what a learner copies, so it has to spell the long
+   vowel out: ビール shown as "biru" was the reading of ビル. */
+eq(romaji("ビール"), "biiru", "ー is written as the vowel it holds");
+eq(romaji("コーヒー"), "koohii", "after either vowel");
+for (const [word, type] of [["ビール", "noun"], ["コーヒー", "noun"], ["パーティー", "noun"], ["キャンディー", "noun"], ["食べる", "ichidan"]])
+  for (const f of conjugate(W(word, word === "食べる" ? "たべる" : word, type)))
+    eq(answerMatches(romaji(formKana(f)), f), true, `the app's own romaji for ${formText(f)} is a right answer`);
+// ではない is the form じゃない is short for. Marking it wrong teaches the reverse.
+graded("静か", "しずか", "na-adj", "janai", true, "静かじゃない", "静かではない", "しずかではない", "shizukadehanai", "shizukadewanai");
+graded("静か", "しずか", "na-adj", "jaarimasen", true, "静かではありません", "静かじゃないです", "静かではないです", "shizukadewaarimasen");
+graded("静か", "しずか", "na-adj", "janai", false, "静かじゃなかった", "静かくない", "静かではありません");
+graded("高い", "たかい", "i-adj", "kunaidesu", true, "高くないです", "高くありません", "takakuarimasen");
+graded("高い", "たかい", "i-adj", "nai", false, "高くありません");
 
 /* ---------------- homographs ---------------- */
 group("homographs");
@@ -266,7 +415,6 @@ eq(hits("").length, 0, "an empty query matches nothing");
 eq(rankMatches(ROWS, "行く")[0].trans, "intrans", "transitivity survives the tag whitelist");
 eq("transitivity" in rankMatches(ROWS, "行く")[0], false, "the raw wire field never reaches the deck");
 eq(rankMatches(ROWS, "図書館")[0].common, true, "the common subset is flagged common");
-eq(rankMatches(ROWS, "いく").length <= 3, true, "at most three candidates");
 eq(rankMatches(ROWS, "いく")[0].sure, true, "an exact hit is one the dictionary stands behind");
 eq(rankMatches(ROWS, "いき")[0].sure, false, "a prefix hit is flagged as the guess it is");
 
@@ -414,6 +562,165 @@ eq(dict.some((r) => r[0] === "黄昏れる"), false, "a rare word is absent from
 eq(rare.some((r) => r[0] === "黄昏れる"), true, "and present in the rare one");
 eq(rankMatches(rare, "黄昏れる", false)[0].common, false, "a rare hit is not flagged common");
 
+/* ---------------- lookup against the real dictionary ---------------- */
+group("lookup: loanwords");
+const look = (q) => rankMatches(dict, q);
+const words = (q) => look(q).map((c) => c.word);
+const finds = (q, want) => eq(look(q).some((c) => c.sure && c.word === want), true, `${q} finds ${want} — got [${words(q)}]`);
+
+// JMdict reads テレビ as テレビ, so a query folded to hiragana never equalled it.
+for (const q of ["terebi", "TEREBI", "てれび", "テレビ", "ﾃﾚﾋﾞ"]) finds(q, "テレビ");
+for (const q of ["ko-hi-", "koohii", "kouhii", "こーひー", "こおひい", "コーヒー"]) finds(q, "コーヒー");
+for (const q of ["paatii", "pa-ti-"]) finds(q, "パーティー");
+finds("tsuzuku", "続く"); // the romaji the app itself prints for つづく
+finds("Tシャツ", "Ｔシャツ");
+// The dictionary heads these with kanji nobody writes: 珈琲, 硝子.
+finds("garasu", "ガラス");
+eq(words("珈琲")[0], "珈琲", "though the kanji is still there for whoever types it");
+eq(words("ねこ").filter((w) => ["猫", "ネコ"].includes(w)).join(), "猫", "a native word with a katakana reading keeps its kanji, once");
+finds("vaiorin", "ヴァイオリン");
+finds("di-zeru", "ディーゼル");
+finds("baiorin", "バイオリン");
+// The long mark is what a learner drops first: "ramen", not "raamen".
+finds("ramen", "ラーメン");
+finds("takushi", "タクシー");
+finds("kohi", "コーヒー");
+// ...which must not put a longer word ahead of the one actually typed.
+eq(words("biru")[0], "ビル", "biru is a building before it is a beer");
+eq(words("biru").includes("ビール"), true, "and the beer is still offered");
+const loans = dict.filter((r) => /^[ァ-ヶー]+$/.test(r[1]));
+const lost = loans.filter((_, i) => i % 9 === 0).flatMap((r) =>
+  [romaji(r[1]), r[1].replace(/[ァ-ヶ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60))]
+    .filter((q) => !rankMatches(loans, q).some((c) => c.sure && c.reading === r[1])).map((q) => q + " → " + r[1]));
+eq(lost.join(", "), "", "every sampled loanword answers to its romaji and its hiragana");
+
+group("lookup: words that share a reading");
+// Only three were ever shown, in the dictionary's order: きょう gave 京, 卿 and 境.
+for (const [q, want] of [["きょう", "今日"], ["よる", "夜"], ["き", "木"], ["しめる", "閉める"], ["あつい", "暑い"], ["かみ", "紙"],
+  ["きる", "切る"], ["くる", "来る"], ["はは", "母"], ["いま", "今"], ["でんき", "電気"], ["せんせい", "先生"], ["たつ", "立つ"]])
+  eq(words(q)[0], want, `${q} offers ${want} first — got [${words(q).slice(0, 4)}]`);
+for (const [q, all] of [["かみ", ["紙", "髪", "神"]], ["きる", ["切る", "着る", "斬る"]], ["かえる", ["帰る", "変える", "返る", "替える"]],
+  ["あつい", ["暑い", "熱い", "厚い"]], ["はし", ["橋", "箸", "端"]], ["は", ["歯", "葉", "羽"]]])
+  eq(all.filter((w) => !words(q).includes(w)).join(), "", `${q} offers every word read that way — got [${words(q)}]`);
+// 会う, 逢う and 遭う are one JMdict entry in three spellings: one answer, not three.
+eq(words("わかる").filter((w) => ["分かる", "解る", "判る"].includes(w)).join(), "分かる", "spellings of one entry are one candidate");
+eq(words("解る")[0], "解る", "but the spelling a learner typed is the one they get");
+eq(words("明日").length > 0 && look("明日").some((c) => c.reading === "あした"), true, "明日 still offers あした");
+
+group("lookup: words written in kana");
+const kana1 = (q, word, type) => { const c = look(q)[0]; eq([c?.word, c?.reading, c?.type].join(), [word, word, type].join(), `${q} is written ${word}`); };
+kana1("する", "する", "suru");
+kana1("suru", "する", "suru");
+kana1("これ", "これ", "noun");
+kana1("いる", "いる", "ichidan");
+kana1("ある", "ある", "godan");
+kana1("いい", "いい", "i-adj");
+kana1("きれい", "きれい", "na-adj");
+kana1("しました", "する", "suru");
+eq(look("為る")[0].word, "為る", "asked for in kanji, it answers in kanji");
+// The two lists are typed by hand, so each entry has to name a real dictionary row.
+const isRow = new Set(dict.map((r) => r[0] + "|" + r[1]));
+eq([...FIRST.keys()].filter((k) => !isRow.has(k)).join(", "), "", "every word ranked first is in the dictionary");
+eq([...IN_KANA].filter((k) => !isRow.has(k)).join(", "), "", "every word written in kana is in the dictionary");
+
+group("lookup: conjugated forms");
+for (const [q, want] of [
+  ["食べている", "食べる"], ["たべています", "食べる"], ["食べていました", "食べる"], ["食べてる", "食べる"], ["食べてた", "食べる"],
+  ["飲んでいる", "飲む"], ["勉強している", "勉強する"], ["行こう", "行く"], ["たべよう", "食べる"], ["勉強しよう", "勉強する"],
+  ["来よう", "来る"], ["こよう", "来る"], ["食べなければ", "食べる"], ["行かなきゃ", "行く"], ["飲まなくちゃ", "飲む"], ["飲めば", "飲む"],
+  ["高ければ", "高い"], ["食べたい", "食べる"], ["食べたくなかった", "食べる"], ["飲みたかった", "飲む"], ["飲め", "飲む"], ["食べろ", "食べる"],
+  ["勉強しろ", "勉強する"], ["来い", "来る"], ["食べたら", "食べる"], ["飲んだら", "飲む"], ["食べたり", "食べる"], ["食べそう", "食べる"],
+  ["高そう", "高い"], ["食べてください", "食べる"], ["食べてしまった", "食べる"], ["食べちゃった", "食べる"], ["食べなさい", "食べる"],
+  ["食べながら", "食べる"], ["食べすぎた", "食べる"], ["食べないで", "食べる"], ["食べずに", "食べる"], ["食べられていました", "食べる"],
+  ["行きたいです", "行く"], ["静かだった", "静か"], ["静かじゃない", "静か"], ["静かだろう", "静か"], ["高いでしょう", "高い"],
+]) folds(q, want);
+finds("おっしゃいます", "おっしゃる");
+finds("くださいます", "くださる");
+finds("かっこよくない", "格好いい");
+finds("愛さない", "愛する");
+finds("うるさそう", "うるさい"); // not うる + さそう
+finds("少なかった", "少ない");   // not 少 + くなかった
+finds("よさそう", "いい");
+finds("ＯＫした", "ＯＫする");
+finds("ことがない", "事がある");
+/* With every match on show, a guess of the wrong class is no longer cut off by the
+   three-row limit: いって cannot come from いつ, a noun, nor from いる, which gives いて. */
+const never = (q, bad) => eq(bad.filter((w) => words(q).includes(w)).join(), "", `${q} does not offer ${bad} — got [${words(q)}]`);
+never("いって", ["いつ", "五", "いる", "いい", "幾"]);
+never("さけ", ["作", "策", "歳", "才", "差異"]);
+never("みて", ["三つ", "蜜"]);
+never("そう", ["酢", "巣", "素"]);
+never("ある", ["ヴァルヴ"]);
+eq(words("いって").filter((w) => w === "行く").length, 1, "行く is offered once, not again as ゆく");
+eq(["行く", "言う"].every((w) => words("いって").slice(0, 3).includes(w)), true, `いって leads with the likely verbs — got [${words("いって")}]`);
+eq(words("かいます").includes("刈る"), false, "買います is not 刈る: only the honorifics turn り into い");
+// Whatever the app can show, it can look up: every form of every class, both spellings.
+const irregulars = ["行く", "来る", "持ってくる", "為る", "問う", "いらっしゃる", "下さる", "格好いい", "愛する", "呉れる", "良い"];
+const probes = [
+  ...dict.filter((r) => irregulars.includes(r[0])),
+  ...TYPES.flatMap(({ id }) => dict.filter((r) => r[3] === id && r[0] !== "無い").filter((_, i, a) => i % Math.ceil(a.length / 60) === 0)),
+];
+const unfound = probes.flatMap((r) => conjugate(W(r[0], r[1], r[3]))
+  .flatMap((f) => [formText(f), formKana(f)])
+  .filter((q) => !rankMatches([r], q).some((c) => c.sure)).map((q) => q + " → " + r[0]));
+eq([...new Set(unfound)].slice(0, 20).join(", "), "", `every form the app shows can be looked up (${unfound.length} cannot)`);
+
+group("lookup: downloads");
+/* The loader is the part a learner on a train meets. fetch is stubbed because the
+   failure is the network's; everything after it is the real lookup. */
+const realFetch = globalThis.fetch;
+const asked = [];
+let down = true;
+globalThis.fetch = async (url) => {
+  asked.push(String(url).split("/").pop());
+  if (down) throw new TypeError("Failed to fetch");
+  return new Response(JSON.stringify(String(url).includes("rare") ? [["黄昏れる", "たそがれる", "to fade into dusk", "ichidan", "intrans"]] : dict));
+};
+const failure = await lookupWord("terebi").then(() => "", (e) => e.message);
+eq(/dictionary/i.test(failure) && /connection/i.test(failure), true, `a failed download says what to do — got "${failure}"`);
+down = false;
+eq((await lookupWord("terebi").catch(() => []))[0]?.word, "テレビ", "the next lookup tries again");
+eq(asked.some((u) => u.includes("rare")), false, "a loanword is answered without the 22 MB half");
+await lookupWord("いく");
+eq(asked.length, 2, "and once it has arrived it is not fetched again");
+eq((await lookupWord("黄昏れる").catch(() => []))[0]?.word, "黄昏れる", "a rare word still comes from the rare half");
+globalThis.fetch = realFetch;
+
+group("example sentences: the request");
+/* Only the network is stubbed. The replies are the shapes the Messages API documents:
+   current models think first, so the text is not the first block, and a reply can stop
+   for a reason other than being finished. */
+{
+  const realStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: () => "test-key" } });
+  const sentence = { ja: "本を読みます。", kana: "ほんをよみます。", en: "I read a book." };
+  const good = JSON.stringify({ examples: [sentence] });
+  const reply = (text, stop_reason = "end_turn") => [200, { stop_reason, content: [{ type: "thinking", thinking: "", signature: "s" }, ...(text === null ? [] : [{ type: "text", text }])] }];
+  let sent;
+  const askWith = async ([status, body]) => {
+    globalThis.fetch = async (_url, init) => { sent = JSON.parse(init.body); return new Response(JSON.stringify(body), { status }); };
+    return fetchExamples({ word: "読む", reading: "よむ", meaning: "to read" }).then((got) => ({ got }), (e) => ({ error: e.message }));
+  };
+
+  eq((await askWith(reply(good))).got?.[0]?.ja, sentence.ja, "the sentences are read past the thinking block");
+  eq(sent.model, "claude-sonnet-5-6", "asks a current model");
+  /* Thinking is always on here and counts towards max_tokens: the old limit of 1000
+     could be used up before the first sentence. */
+  eq(sent.max_tokens >= 8000, true, `leaves room for thinking as well as the answer — got ${sent.max_tokens}`);
+  eq(sent.output_config?.effort, "low", "and asks for little of it, as this is three short sentences");
+  eq(["temperature", "top_p", "top_k", "thinking"].filter((k) => k in sent).join(", "), "", "sends nothing the model rejects");
+
+  const says = async (r, pattern, label) => { const { error = "" } = await askWith(r); eq(pattern.test(error), true, `${label} — got "${error}"`); };
+  await says(reply(null, "refusal"), /declined/i, "a refusal says so");
+  await says(reply('{"examples":[{"ja":"本', "max_tokens"), /cut off.*try again/i, "a reply that ran out of room says so");
+  await says(reply("Here are three sentences."), /couldn't be read.*try again/i, "a reply that is not JSON says so");
+  await says([404, { type: "error" }], /model.*update/i, "a retired model is not blamed on the key");
+  await says([401, { type: "error" }], /key/i, "a bad key still is");
+
+  globalThis.fetch = realFetch;
+  if (realStorage) Object.defineProperty(globalThis, "localStorage", realStorage); else delete globalThis.localStorage;
+}
+
 /* ---------------- meaning questions ---------------- */
 group("meaning questions");
 const V = (id, meaning) => ({ id, word: id, reading: id, meaning, type: "noun" });
@@ -477,6 +784,8 @@ eq(rule(W("死ぬ", "しぬ", "godan")), "godan.te.hatsuon", "ぬ goes nasal");
 eq(rule(W("遊ぶ", "あそぶ", "godan")), "godan.te.hatsuon", "ぶ goes nasal");
 eq(rule(W("飲む", "のむ", "godan")), "godan.te.hatsuon", "む goes nasal");
 eq(rule(W("行く", "いく", "godan")), "godan.te.iku", "行く is its own rule, not the く rule");
+eq(rule(W("行く", "ゆく", "godan")), "godan.te.iku", "and read ゆく it is still that rule");
+eq(rule(W("問う", "とう", "godan")), "godan.te.uonbin", "問う is not a って verb, so it must not score as one");
 eq(teRule(W("食べる", "たべる", "ichidan")), null, "ichidan has no euphonic rule");
 eq(teRule(W("勉強する", "べんきょうする", "suru")), null, "suru has no euphonic rule");
 eq(teRule(W("高い", "たかい", "i-adj")), null, "i-adj has no euphonic rule");
@@ -572,6 +881,61 @@ const pristine = { version: 1, entries: { "飲む|のむ": { te: { n: 5, ok: 3, 
 const roundtrip = mergeStored(JSON.parse(JSON.stringify(pristine)));
 eq(statFor(roundtrip, nomu, "te").n, 5, "well-formed data round-trips intact");
 
+/* ---------------- the stored deck ---------------- */
+group("stored deck");
+const eg = { ja: "本を読む。", kana: "ほんをよむ。", en: "I read a book." };
+const full = { id: "w1", word: "飲む", reading: "のむ", meaning: "to drink", type: "godan", jlpt: "N5", trans: "trans", common: true, addedAt: 5, examples: [eg] };
+eq(JSON.stringify(cleanWord(full)), JSON.stringify(full), "a good entry comes through untouched");
+// One null in here blanked the whole app, and it stayed blank after a reload.
+eq(JSON.stringify(cleanWord({ ...full, examples: [null, eg, "x", { ja: 4 }, { ja: "だけ" }] }).examples), JSON.stringify([eg]), "only whole example sentences survive");
+eq("examples" in cleanWord({ ...full, examples: [null] }), false, "none left means no examples, not an empty box");
+eq("examples" in cleanWord({ ...full, examples: "nope" }), false, "examples must be a list");
+eq([null, 7, "本", {}, { word: 5 }, { word: "  " }].every((x) => cleanWord(x) === null), true, "an entry with no word is unusable");
+eq(cleanWord({ word: "本", reading: 5, meaning: null, type: "noun" }).reading, "本", "a bad reading falls back to the word");
+eq(cleanWord({ word: "本", type: "noun", meaning: null }).meaning, "", "a null meaning is no meaning");
+eq("jlpt" in cleanWord({ ...full, jlpt: "N9" }), false, "an invalid tag would hide the word, so it goes");
+eq(cleanWord({ word: "本", type: "zzz" }).type, "noun", "an unknown class is detected instead");
+// Decks saved before the detection fix hold these as 来る and する verbs.
+eq(cleanWord({ word: "作る", reading: "つくる", type: "kuru" }).type, "godan", "作る filed as 来る is refiled");
+eq(cleanWord({ word: "刷る", reading: "する", type: "suru" }).type, "godan", "刷る filed as する is refiled");
+eq(cleanWord({ word: "持ってくる", reading: "もってくる", type: "kuru" }).type, "kuru", "a real 来る verb is left alone");
+eq(cleanWord({ word: "きれい", reading: "きれい", type: "noun" }).type, "noun", "any other class was the learner's choice");
+
+const shelf = (init) => {
+  const m = new Map(Object.entries(init));
+  return { m, getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => { m.set(k, v); }, removeItem: (k) => { m.delete(k); } };
+};
+const DECK = "kotoba-deck-v1", KEPT = "kotoba-deck-damaged-v1";
+const two = [full, { ...full, id: "w2", word: "食べる", reading: "たべる", type: "ichidan" }];
+const wordsOf = (r) => r.words && r.words.map((w) => w.word).join();
+
+let box = shelf({});
+eq(readDeck(box).words, null, "nothing stored is a first run");
+box = shelf({ [DECK]: "[]" });
+eq(wordsOf(readDeck(box)), "", "an emptied deck stays empty");
+eq(readDeck(box).damaged, null, "and is not damage");
+box = shelf({ [DECK]: JSON.stringify(two) });
+eq(wordsOf(readDeck(box)), "飲む,食べる", "a good deck loads");
+eq(box.m.has(KEPT), false, "with no copy kept");
+const cut = JSON.stringify(two).slice(0, -20);
+box = shelf({ [DECK]: cut });
+eq(wordsOf(readDeck(box)), "飲む", "a cut-off deck gives back its whole entries");
+eq(box.m.get(KEPT), cut, "and the original is kept");
+eq(readDeck(box).damaged, cut, "and handed back so it can be offered to the learner");
+eq(box.m.get(KEPT), cut, "reading it twice does not keep it twice");
+box.m.set(DECK, JSON.stringify(two));
+eq(readDeck(box).damaged, cut, "a later launch still offers the copy until it is dismissed");
+box = shelf({ [DECK]: "{not json" });
+eq(wordsOf(readDeck(box)), "", "an unreadable deck is empty, never the starter words");
+box = shelf({ [DECK]: JSON.stringify([full, null, { word: 3 }]) });
+eq(wordsOf(readDeck(box)), "飲む", "unusable entries are dropped");
+eq(box.m.has(KEPT), true, "but not without keeping the original");
+box = shelf({ [DECK]: cut });
+box.setItem = () => { throw new Error("quota"); };
+eq(readDeck(box).canSave, false, "if the copy cannot be kept, the original must not be overwritten");
+eq(readDeck({ getItem: () => { throw new Error("denied"); } }).canSave, false, "blocked storage does not crash the launch");
+eq(salvage('[{"word":"a}","n":{"x":1}},{"word":"b\\"{"},{"wo').length, 2, "braces and quotes inside a string do not end an entry");
+
 /* ---------------- module wiring ---------------- */
 // GODAN was left out of App.jsx's import list when the single file was split, so
 // tapping a godan stem unmounted the whole tree. Nothing that only calls the
@@ -584,7 +948,7 @@ const names = (src, re) => (src.match(re)?.[1] ?? "").split(",").map((s) => s.tr
 /* Every component file, not just App.jsx: the same omission in Quiz.jsx or
    VocabView.jsx is the same blank screen, and there are eight of them now. */
 const VIEWS = readdirSync(new URL("../src/", import.meta.url)).filter((f) => f.endsWith(".jsx"));
-const SOURCES = ["engine.js", "settings.js", "stats.js", "theme.js", "ui.jsx"];
+const SOURCES = ["engine.js", "settings.js", "stats.js", "deck.js", "everyday.js", "theme.js", "ui.jsx"];
 
 eq(VIEWS.length > 1, true, "found the component files");
 for (const view of VIEWS) {
@@ -612,6 +976,18 @@ for (const view of VIEWS) {
           new RegExp(`(?<![\\w.-])${name}(?![\\w-])`).test(code))
         eq(imported.includes(name), true, `${view} references ${name} but does not import it from ${file}`);
   }
+}
+
+/* ---------------- release notes ---------------- */
+group("release notes");
+/* A device is shown the entries above the version it last ran, so notes for a
+   version package.json never reached are shown to nobody. A bump with no entry is
+   allowed, and ships in silence. */
+{
+  const { version } = JSON.parse(read("../package.json"));
+  const at = CHANGELOG.findIndex((e) => e.version === version);
+  eq(at <= 0, true, `the newest notes, ${CHANGELOG[0].version}, are for the version being built, ${version}`);
+  eq(new Set(CHANGELOG.map((e) => e.version)).size, CHANGELOG.length, "each version has one entry");
 }
 
 /* ---------------- reference charts ---------------- */
@@ -647,6 +1023,26 @@ for (const c of CHARTS) {
     eq(KANA_ONLY.test(kana), true, `${c.title} · ${label} · "${kana}" is kana only`);
     eq(/[ぁ-んァ-ヺ]/.test(chartRomaji(kana)), false, `${c.title} · ${label} · "${kana}" transliterates fully`);
   }
+}
+
+/* The notes are prose, so nothing above reads them, and two of them taught the
+   opposite of the truth. シ and ン start their short strokes at the left, ツ and ソ
+   at the top. */
+{
+  const strokes = CHARTS.find((c) => c.title === "Katakana").note;
+  const from = (side) => strokes.match(new RegExp(`([ァ-ヶ]) and ([ァ-ヶ]) (?:take their short strokes in )?from the ${side}`))?.slice(1).join("");
+  eq(from("left"), "シン", "the katakana note · short strokes from the left");
+  eq(from("top"), "ツソ", "the katakana note · short strokes from the top");
+
+  /* 北 is north and 東 is east, so a compound that reads in the same order as its
+     own gloss cannot be described as the reverse of it. */
+  const compass = CHARTS.find((c) => c.title === "Compass points");
+  const point = Object.fromEntries(compass.rows.filter((r) => r[0].length === 1).map((r) => [r[0], r[2]]));
+  const diagonals = compass.rows.filter((r) => /^(north|south)(east|west)$/.test(r[2]));
+  eq(diagonals.length, 4, "the compass chart has all four diagonals");
+  const sameOrder = diagonals.every(([ja, , en]) => [...ja].map((k) => point[k]).join("") === en);
+  eq(sameOrder, true, "the diagonals name their points in English order");
+  eq(/reverse of English/.test(compass.note), !sameOrder, "the compass note agrees with its own rows");
 }
 
 /* The godan verb tables are typed out by hand while the engine derives the same

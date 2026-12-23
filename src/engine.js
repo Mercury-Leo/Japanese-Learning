@@ -3,6 +3,7 @@
    into Node, which is what makes test/engine.test.mjs possible. */
 
 const R1 = {
+  ゔ: "vu",
   あ: "a", い: "i", う: "u", え: "e", お: "o",
   か: "ka", き: "ki", く: "ku", け: "ke", こ: "ko",
   が: "ga", ぎ: "gi", ぐ: "gu", げ: "ge", ご: "go",
@@ -27,6 +28,7 @@ const R2 = {
   ひゃ: "hya", ひゅ: "hyu", ひょ: "hyo", びゃ: "bya", びゅ: "byu", びょ: "byo",
   ぴゃ: "pya", ぴゅ: "pyu", ぴょ: "pyo", みゃ: "mya", みゅ: "myu", みょ: "myo",
   りゃ: "rya", りゅ: "ryu", りょ: "ryo", てぃ: "ti", でぃ: "di", ふぁ: "fa", ふぃ: "fi",
+  ゔぁ: "va", ゔぃ: "vi", ゔぇ: "ve", ゔぉ: "vo",
 };
 
 function romaji(kana) {
@@ -43,7 +45,7 @@ function romaji(kana) {
       out += nxt[0] || "t";
       i += 1; continue;
     }
-    if (c === "ー") { i += 1; continue; }
+    if (c === "ー") { out += out.match(/[aeiou]$/)?.[0] ?? ""; i += 1; continue; }
     out += R1[c] ?? c;
     i += 1;
   }
@@ -107,6 +109,7 @@ const G = {
   "iadj-kere": { role: "stem", gloss: "COND", title: "けれ", body: "い → けれ, then ば. 高ければ = 'if it is expensive'." },
   "nai-adj": { role: "aux", gloss: "NEG", title: "ない", body: "Negative for adjectives, on the く stem. Still an い-adjective, so it keeps going: 高くなかった." },
   sou: { role: "aux", gloss: "SEEM", title: "そう", body: "'looks / seems ...', based on what you can see. Drops the い first." },
+  "sou-sa": { role: "stem", gloss: "LINK", title: "さ", body: "よい and ない are one beat long once the い goes, too short for そう to lean on, so a さ steps in: よさそう, なさそう. Every other い-adjective takes そう straight — 高そう." },
   "desu-adj": { role: "extra", gloss: "POL", title: "です", body: "Politeness only. It adds no tense to an い-adjective, which is why 高いでした is wrong — the past has to go in the adjective: 高かったです." },
   da: { role: "aux", gloss: "COP", title: "だ", body: "The plain copula. Needed because な-adjectives and nouns cannot carry tense on their own." },
   desu: { role: "aux", gloss: "POL.COP", title: "です", body: "Polite copula — the polite counterpart of だ." },
@@ -163,15 +166,109 @@ const TE_RULE_LABEL = {
   su: { label: "す → して", jp: "い-stem" },
   hatsuon: { label: "ぬ・ぶ・む → んで", jp: "撥音便" },
   iku: { label: "行く irregular", jp: "音便例外" },
+  uonbin: { label: "問う・請う → うて", jp: "ウ音便" },
 };
+
+/* ---------- the irregular words ----------
+   Everything the regular rules get wrong is decided here and nowhere else. The
+   form table, the stack builder and teRule all read these, because when each kept
+   its own test a word could be right in one panel and wrong in the next. */
+
+/** A godan verb's row of GODAN, with this word's own exceptions applied.
+ *  `pol` is the kana before ます, `imp` the plain imperative, `omit` the forms the
+ *  verb does not have. */
+function godanRow(word, reading) {
+  const g = GODAN[reading.slice(-1)];
+  if (!g) return null;
+  const row = { ...g, pol: g.i, imp: g.e, kind: null, omit: [] };
+  if (/行く$/.test(word) || /[いゆ]く$/.test(reading))
+    return { ...row, te: "って", ta: "った", kind: "iku" };
+  if (/[問訪乞請恋給賜宣]う$/.test(word) || /^[とこ]う$/.test(reading))
+    return { ...row, te: "うて", ta: "うた", kind: "uonbin" };
+  if (/(くださる|らっしゃる|なさる|おっしゃる|ござる)$/.test(reading))
+    return { ...row, pol: "い", imp: "い", kind: "honorific", omit: /ござる$/.test(reading) ? ["imp"] : [] };
+  /* No other godan verb ends in the sound ある, so 有る, 在る and 人気がある all land here. */
+  if (/ある$/.test(reading))
+    return { ...row, kind: "aru", omit: ["teiru", "teimasu", "pot", "pass", "caus"] };
+  return row;
+}
+
+const GODAN_NOTE = {
+  iku: "行く is the one famous exception in this class. The く rule predicts 行いて / 行いた — but the real forms are 行って (itte) and 行った (itta). Everything else about 行く is regular.",
+  uonbin: "問う, 請う and a few other literary verbs keep their う where every other う verb takes っ: 問うて / 問うた, never 問って.",
+  honorific: "The five honorific verbs — くださる, いらっしゃる, なさる, おっしゃる, ござる — take い before ます and in the imperative: いらっしゃいます, ください. The り the rule predicts survives only before たい.",
+  aru: "ある borrows its negative: あらない does not exist, and the plain form is bare ない. It has no ている, potential, passive or causative either — existing is not something you do.",
+};
+
+/** The segments a godan form is built from: root, the root its て-form sits on, and
+ *  whatever goes in front of ない. */
+function godanParts(word, reading) {
+  const row = godanRow(word, reading);
+  if (!row) return null;
+  const root = seg(word.slice(0, -1), reading.slice(0, -1), "root");
+  /* 行く read ゆく has no て-form of its own; it goes back to いって. */
+  const back = (x) => x.slice(0, -1).replace(/ゆ$/, "い");
+  const teRoot = row.kind === "iku" ? seg(back(word), back(reading), "root") : root;
+  const before = word.slice(0, -2);
+  const neg = row.kind !== "aru" ? [root, seg(row.a, row.a, "stem-a")]
+    : before ? [seg(before, reading.slice(0, -2), "root")] : [];
+  return { ...row, root, teRoot, neg };
+}
+
+/* One kanji plus する is not a noun plus する. 愛する, 訳する and the like went over to
+   godan long ago (愛さない, 愛せる) and kept する only where the dictionary looks it up;
+   接する and 関する stayed put but have no できる. The nouns are the ones that really
+   are separable — 恋をする — and those are regular. */
+const SURU_GODAN = "愛訳略属適託托解害課科介辞服堕博約画劃化熟食排配廃賭臆祝毒黙付附伏模座坐記期";
+const SURU_NOUN = "恋損得旅噂涙汗唾糊禊嚏嗽暇";
+
+function suruParts(word, reading) {
+  const one = word.slice(0, -2);
+  const base = one ? [seg(one, reading.slice(0, -2), "suru-base")] : [];
+  const S = (t) => seg(t, t, "suru");
+  const godan = one.length === 1 && SURU_GODAN.includes(one);
+  const bound = /^[\u4e00-\u9fff]$/.test(one) && !godan && !SURU_NOUN.includes(one);
+  return {
+    base, godan,
+    omit: bound ? ["pot"] : [],
+    neg: [...base, S(godan ? "さ" : "し")],
+    vol: godan ? [...base, S("そ"), seg("う", "う", "vol-u")] : [...base, S("し"), seg("よう", "よう", "vol-you")],
+    imp: godan ? [...base, S("せ")] : [...base, S("し"), seg("ろ", "ろ", "imp-ro")],
+    pot: godan ? [...base, S("せ"), seg("る", "る", "pot-ru")] : [...base, S("できる")],
+  };
+}
+
+/** 来る moves its reading and not its kanji, and 持ってくる is 来る with something in
+ *  front of it that never moves at all. */
+function kuruStem(word, reading) {
+  const before = word.slice(0, -2);
+  const pre = before ? [seg(before, reading.slice(0, -2), "root")] : [];
+  return (kana) => [...pre, seg(/来る$/.test(word) ? "来" : kana, kana, "kuru-stem")];
+}
+
+/* The いい that is 良い, however it is spelled and whatever stands in front of it.
+   かわいい and かいい only rhyme with it, and 強い only rhymes with よい. */
+const isYoi = (word, reading) =>
+  /(いい|イイ|よい)$/.test(reading) && /(いい|イイ|よい|[良好善佳吉宜]い)$/.test(word)
+  && !/(かわいい|カワイイ|可愛いい|^かいい)$/.test(word)
+  && !/([つづ]よい|^きよい|いさぎよい|こころよい)$/.test(word);
+/* The ない that is the word 無い, as opposed to the one in 危ない and つまらない. */
+const isNai = (word) =>
+  /(^|無|[がもは]|じゃ|仕方|しかた|申し訳|申しわけ|もうしわけ|間違い|まちがい|違い|問題|もんだい|関係|かんけい|勿体|もったい|情け|なさけ|頼り|たより|だらし)ない$|無い$/.test(word);
+
+function iAdjParts(word, reading) {
+  const plain = seg(word.slice(0, -1), reading.slice(0, -1), "root");
+  const yoi = isYoi(word, reading);
+  const root = !yoi ? plain
+    : seg(/(いい|イイ|よい)$/.test(word) ? word.slice(0, -2) + "よ" : word.slice(0, -1), reading.slice(0, -2) + "よ", "root");
+  return { plain, root, yoi, sa: yoi || isNai(word) };
+}
 
 function teRule(word) {
   if (!word || word.type !== "godan") return null;
   const reading = word.reading || word.word;
-  /* Same test buildGodan uses, so the two can never disagree about 行く. */
-  const cls = (/行く$/.test(word.word) || /いく$/.test(reading))
-    ? "iku"
-    : TE_RULE[reading.slice(-1)];
+  const kind = godanRow(word.word, reading)?.kind;
+  const cls = kind === "iku" || kind === "uonbin" ? kind : TE_RULE[reading.slice(-1)];
   if (!cls) return null;
   return { id: "godan.te." + cls, ...TE_RULE_LABEL[cls] };
 }
@@ -224,62 +321,69 @@ function seg(text, kana, key, extra) {
 }
 const F = (id, label, jp, group, segs, note) => ({ id, label, jp, group, segs, note });
 
+/** Drop the forms a word does not have. */
+const without = (omit, forms) => (omit.length ? forms.filter((f) => !omit.includes(f.id)) : forms);
+
 function buildGodan(word, reading) {
+  const p = godanParts(word, reading);
+  if (!p) return null;
   const last = reading.slice(-1);
-  const g = GODAN[last];
-  if (!g) return null;
-  const rD = word.slice(0, -1);
-  const rK = reading.slice(0, -1);
-  const irr = /行く$/.test(word) || /いく$/.test(reading);
-  const te = irr ? "って" : g.te;
-  const ta = irr ? "った" : g.ta;
-  const note = irr
-    ? "行く is the one famous exception in this class. The く rule predicts 行いて / 行いた — but the real forms are 行って (itte) and 行った (itta). Everything else about 行く is regular."
-    : ONBIN[last];
+  const irr = GODAN_NOTE[p.kind] || null;
+  /* Shown on the forms that actually break the rule, and not on the rest. */
+  const onTe = p.kind === "iku" || p.kind === "uonbin" ? irr : null;
+  const onPol = p.kind === "honorific" ? irr : null;
+  const onNeg = p.kind === "aru" ? irr : null;
+  const note = onTe || ONBIN[last];
 
-  const root = () => seg(rD, rK, "root");
-  const A = () => seg(g.a, g.a, "stem-a");
-  const I = () => seg(g.i, g.i, "stem-i");
-  const E = () => seg(g.e, g.e, "stem-e");
-  const O = () => seg(g.o, g.o, "stem-o");
+  const { root, teRoot, neg } = p;
+  const A = () => seg(p.a, p.a, "stem-a");
+  const I = () => seg(p.i, p.i, "stem-i");
+  const M = () => seg(p.pol, p.pol, "stem-i");
+  const E = () => seg(p.e, p.e, "stem-e");
+  const O = () => seg(p.o, p.o, "stem-o");
+  const TE = () => seg(p.te, p.te, "te-onbin", note);
 
-  return [
-    F("dict", "Dictionary", "辞書形", "Plain", [root(), seg(last, last, "dict-u")]),
-    F("nai", "Negative", "ない形", "Plain", [root(), A(), seg("ない", "ない", "nai")]),
-    F("ta", "Past", "た形", "Plain", [root(), seg(ta, ta, "ta-onbin", note)], irr ? note : null),
-    F("nakatta", "Past negative", "なかった", "Plain", [root(), A(), seg("なかっ", "なかっ", "nakatta-stem"), seg("た", "た", "ta-aux")]),
-    F("vol", "Volitional", "意向形", "Plain", [root(), O(), seg("う", "う", "vol-u")]),
-    F("imp", "Imperative", "命令形", "Plain", [root(), seg(g.e, g.e, "imp-bare")]),
+  return without(p.omit, [
+    F("dict", "Dictionary", "辞書形", "Plain", [root, seg(last, last, "dict-u")]),
+    F("nai", "Negative", "ない形", "Plain", [...neg, seg("ない", "ない", "nai")], onNeg),
+    F("ta", "Past", "た形", "Plain", [teRoot, seg(p.ta, p.ta, "ta-onbin", note)], onTe),
+    F("nakatta", "Past negative", "なかった", "Plain", [...neg, seg("なかっ", "なかっ", "nakatta-stem"), seg("た", "た", "ta-aux")], onNeg),
+    F("vol", "Volitional", "意向形", "Plain", [root, O(), seg("う", "う", "vol-u")]),
+    F("imp", "Imperative", "命令形", "Plain", [root, seg(p.imp, p.imp, "imp-bare")], onPol),
 
-    F("masu", "Polite", "ます形", "Polite", [root(), I(), seg("ます", "ます", "masu")]),
-    F("masen", "Polite negative", "ません", "Polite", [root(), I(), seg("ません", "ません", "masen")]),
-    F("mashita", "Polite past", "ました", "Polite", [root(), I(), seg("ました", "ました", "mashita")]),
-    F("masendeshita", "Polite past neg.", "ませんでした", "Polite", [root(), I(), seg("ませんでした", "ませんでした", "masendeshita")]),
-    F("mashou", "Polite volitional", "ましょう", "Polite", [root(), I(), seg("ましょう", "ましょう", "mashou")]),
+    F("masu", "Polite", "ます形", "Polite", [root, M(), seg("ます", "ます", "masu")], onPol),
+    F("masen", "Polite negative", "ません", "Polite", [root, M(), seg("ません", "ません", "masen")], onPol),
+    F("mashita", "Polite past", "ました", "Polite", [root, M(), seg("ました", "ました", "mashita")], onPol),
+    F("masendeshita", "Polite past neg.", "ませんでした", "Polite", [root, M(), seg("ませんでした", "ませんでした", "masendeshita")], onPol),
+    F("mashou", "Polite volitional", "ましょう", "Polite", [root, M(), seg("ましょう", "ましょう", "mashou")], onPol),
 
-    F("te", "て-form", "て形", "Connective", [root(), seg(te, te, "te-onbin", note)], irr ? note : null),
-    F("teiru", "Progressive", "ている", "Connective", [root(), seg(te, te, "te-onbin", note), seg("いる", "いる", "iru")]),
-    F("teimasu", "Progressive polite", "ています", "Connective", [root(), seg(te, te, "te-onbin", note), seg("い", "い", "iru-stem"), seg("ます", "ます", "masu")]),
-    F("ba", "Conditional", "ば形", "Connective", [root(), E(), seg("ば", "ば", "ba")]),
+    F("te", "て-form", "て形", "Connective", [teRoot, TE()], onTe),
+    F("teiru", "Progressive", "ている", "Connective", [teRoot, TE(), seg("いる", "いる", "iru")]),
+    F("teimasu", "Progressive polite", "ています", "Connective", [teRoot, TE(), seg("い", "い", "iru-stem"), seg("ます", "ます", "masu")]),
+    F("ba", "Conditional", "ば形", "Connective", [root, E(), seg("ば", "ば", "ba")]),
 
-    F("pot", "Potential", "可能形", "Derived", [root(), E(), seg("る", "る", "pot-ru")]),
-    F("pass", "Passive", "受身形", "Derived", [root(), A(), seg("れる", "れる", "reru")]),
-    F("caus", "Causative", "使役形", "Derived", [root(), A(), seg("せる", "せる", "seru")]),
-    F("tai", "Want to", "たい形", "Derived", [root(), I(), seg("たい", "たい", "tai")]),
-  ];
+    F("pot", "Potential", "可能形", "Derived", [root, E(), seg("る", "る", "pot-ru")]),
+    F("pass", "Passive", "受身形", "Derived", [root, A(), seg("れる", "れる", "reru")]),
+    F("caus", "Causative", "使役形", "Derived", [root, A(), seg("せる", "せる", "seru")]),
+    F("tai", "Want to", "たい形", "Derived", [root, I(), seg("たい", "たい", "tai")]),
+  ]);
 }
 
 function buildIchidan(word, reading) {
   const rD = word.slice(0, -1);
   const rK = reading.slice(0, -1);
   const root = () => seg(rD, rK, "ichidan-stem");
+  /* 呉れる, alone or after a て. 暮れる, 遅れる and 隠れる only share the sound. */
+  const kureru = /呉れる$|(^|[てで])くれる$/.test(word);
   return [
     F("dict", "Dictionary", "辞書形", "Plain", [root(), seg("る", "る", "ichidan-ru")]),
     F("nai", "Negative", "ない形", "Plain", [root(), seg("ない", "ない", "nai")]),
     F("ta", "Past", "た形", "Plain", [root(), seg("た", "た", "ta-plain")]),
     F("nakatta", "Past negative", "なかった", "Plain", [root(), seg("なかっ", "なかっ", "nakatta-stem"), seg("た", "た", "ta-aux")]),
     F("vol", "Volitional", "意向形", "Plain", [root(), seg("よう", "よう", "vol-you")]),
-    F("imp", "Imperative", "命令形", "Plain", [root(), seg("ろ", "ろ", "imp-ro")]),
+    kureru
+      ? F("imp", "Imperative", "命令形", "Plain", [root()], "くれる is the one ichidan verb that drops its ろ: the imperative is bare くれ, never くれろ.")
+      : F("imp", "Imperative", "命令形", "Plain", [root(), seg("ろ", "ろ", "imp-ro")]),
 
     F("masu", "Polite", "ます形", "Polite", [root(), seg("ます", "ます", "masu")]),
     F("masen", "Polite negative", "ません", "Polite", [root(), seg("ません", "ません", "masen")]),
@@ -300,86 +404,80 @@ function buildIchidan(word, reading) {
 }
 
 function buildSuru(word, reading) {
-  const bD = word.slice(0, -2);
-  const bK = reading.slice(0, -2);
-  const base = () => (bD ? [seg(bD, bK, "suru-base")] : []);
+  const { base, godan, omit, neg, vol, imp, pot } = suruParts(word, reading);
   const S = (t, key) => seg(t, t, key || "suru");
-  return [
-    F("dict", "Dictionary", "辞書形", "Plain", [...base(), S("する")]),
-    F("nai", "Negative", "ない形", "Plain", [...base(), S("し"), seg("ない", "ない", "nai")]),
-    F("ta", "Past", "た形", "Plain", [...base(), S("し"), seg("た", "た", "ta-plain")]),
-    F("nakatta", "Past negative", "なかった", "Plain", [...base(), S("し"), seg("なかっ", "なかっ", "nakatta-stem"), seg("た", "た", "ta-aux")]),
-    F("vol", "Volitional", "意向形", "Plain", [...base(), S("し"), seg("よう", "よう", "vol-you")]),
-    F("imp", "Imperative", "命令形", "Plain", [...base(), S("し"), seg("ろ", "ろ", "imp-ro")]),
+  const irr = godan ? "One kanji plus する, and this one crossed into the godan class: " + word.slice(0, -2) + "さない, " + word.slice(0, -2) + "せる. Only the する and し forms still look like する." : null;
+  return without(omit, [
+    F("dict", "Dictionary", "辞書形", "Plain", [...base, S("する")]),
+    F("nai", "Negative", "ない形", "Plain", [...neg, seg("ない", "ない", "nai")], irr),
+    F("ta", "Past", "た形", "Plain", [...base, S("し"), seg("た", "た", "ta-plain")]),
+    F("nakatta", "Past negative", "なかった", "Plain", [...neg, seg("なかっ", "なかっ", "nakatta-stem"), seg("た", "た", "ta-aux")], irr),
+    F("vol", "Volitional", "意向形", "Plain", vol, irr),
+    F("imp", "Imperative", "命令形", "Plain", imp, irr),
 
-    F("masu", "Polite", "ます形", "Polite", [...base(), S("し"), seg("ます", "ます", "masu")]),
-    F("masen", "Polite negative", "ません", "Polite", [...base(), S("し"), seg("ません", "ません", "masen")]),
-    F("mashita", "Polite past", "ました", "Polite", [...base(), S("し"), seg("ました", "ました", "mashita")]),
-    F("masendeshita", "Polite past neg.", "ませんでした", "Polite", [...base(), S("し"), seg("ませんでした", "ませんでした", "masendeshita")]),
-    F("mashou", "Polite volitional", "ましょう", "Polite", [...base(), S("し"), seg("ましょう", "ましょう", "mashou")]),
+    F("masu", "Polite", "ます形", "Polite", [...base, S("し"), seg("ます", "ます", "masu")]),
+    F("masen", "Polite negative", "ません", "Polite", [...base, S("し"), seg("ません", "ません", "masen")]),
+    F("mashita", "Polite past", "ました", "Polite", [...base, S("し"), seg("ました", "ました", "mashita")]),
+    F("masendeshita", "Polite past neg.", "ませんでした", "Polite", [...base, S("し"), seg("ませんでした", "ませんでした", "masendeshita")]),
+    F("mashou", "Polite volitional", "ましょう", "Polite", [...base, S("し"), seg("ましょう", "ましょう", "mashou")]),
 
-    F("te", "て-form", "て形", "Connective", [...base(), S("し"), seg("て", "て", "te-plain")]),
-    F("teiru", "Progressive", "ている", "Connective", [...base(), S("し"), seg("て", "て", "te-plain"), seg("いる", "いる", "iru")]),
-    F("ba", "Conditional", "ば形", "Connective", [...base(), S("すれ"), seg("ば", "ば", "ba")]),
+    F("te", "て-form", "て形", "Connective", [...base, S("し"), seg("て", "て", "te-plain")]),
+    F("teiru", "Progressive", "ている", "Connective", [...base, S("し"), seg("て", "て", "te-plain"), seg("いる", "いる", "iru")]),
+    F("teimasu", "Progressive polite", "ています", "Connective", [...base, S("し"), seg("て", "て", "te-plain"), seg("い", "い", "iru-stem"), seg("ます", "ます", "masu")]),
+    F("ba", "Conditional", "ば形", "Connective", [...base, S("すれ"), seg("ば", "ば", "ba")]),
 
-    F("pot", "Potential", "可能形", "Derived", [...base(), seg("できる", "できる", "suru")], "する has no regular potential — it is replaced wholesale by できる. 勉強できる, never 勉強しれる."),
-    F("pass", "Passive", "受身形", "Derived", [...base(), S("さ"), seg("れる", "れる", "reru")]),
-    F("caus", "Causative", "使役形", "Derived", [...base(), seg("させる", "させる", "saseru")]),
-    F("tai", "Want to", "たい形", "Derived", [...base(), S("し"), seg("たい", "たい", "tai")]),
-  ];
+    F("pot", "Potential", "可能形", "Derived", pot, irr || "する has no regular potential — it is replaced wholesale by できる. 勉強できる, never 勉強しれる."),
+    F("pass", "Passive", "受身形", "Derived", [...base, S("さ"), seg("れる", "れる", "reru")]),
+    F("caus", "Causative", "使役形", "Derived", [...base, seg("させる", "させる", "saseru")]),
+    F("tai", "Want to", "たい形", "Derived", [...base, S("し"), seg("たい", "たい", "tai")]),
+  ]);
 }
 
 function buildKuru(word, reading) {
-  const kanaOnly = word === reading;
-  const stem = (kana) => seg(kanaOnly ? kana : word.slice(0, -1), kana, "kuru-stem");
+  const stem = kuruStem(word, reading);
   return [
-    F("dict", "Dictionary", "辞書形", "Plain", [stem("く"), seg("る", "る", "ichidan-ru")]),
-    F("nai", "Negative", "ない形", "Plain", [stem("こ"), seg("ない", "ない", "nai")]),
-    F("ta", "Past", "た形", "Plain", [stem("き"), seg("た", "た", "ta-plain")]),
-    F("nakatta", "Past negative", "なかった", "Plain", [stem("こ"), seg("なかっ", "なかっ", "nakatta-stem"), seg("た", "た", "ta-aux")]),
-    F("vol", "Volitional", "意向形", "Plain", [stem("こ"), seg("よう", "よう", "vol-you")]),
-    F("imp", "Imperative", "命令形", "Plain", [stem("こ"), seg("い", "い", "imp-i")]),
+    F("dict", "Dictionary", "辞書形", "Plain", [...stem("く"), seg("る", "る", "ichidan-ru")]),
+    F("nai", "Negative", "ない形", "Plain", [...stem("こ"), seg("ない", "ない", "nai")]),
+    F("ta", "Past", "た形", "Plain", [...stem("き"), seg("た", "た", "ta-plain")]),
+    F("nakatta", "Past negative", "なかった", "Plain", [...stem("こ"), seg("なかっ", "なかっ", "nakatta-stem"), seg("た", "た", "ta-aux")]),
+    F("vol", "Volitional", "意向形", "Plain", [...stem("こ"), seg("よう", "よう", "vol-you")]),
+    F("imp", "Imperative", "命令形", "Plain", [...stem("こ"), seg("い", "い", "imp-i")]),
 
-    F("masu", "Polite", "ます形", "Polite", [stem("き"), seg("ます", "ます", "masu")]),
-    F("masen", "Polite negative", "ません", "Polite", [stem("き"), seg("ません", "ません", "masen")]),
-    F("mashita", "Polite past", "ました", "Polite", [stem("き"), seg("ました", "ました", "mashita")]),
-    F("masendeshita", "Polite past neg.", "ませんでした", "Polite", [stem("き"), seg("ませんでした", "ませんでした", "masendeshita")]),
-    F("mashou", "Polite volitional", "ましょう", "Polite", [stem("き"), seg("ましょう", "ましょう", "mashou")]),
+    F("masu", "Polite", "ます形", "Polite", [...stem("き"), seg("ます", "ます", "masu")]),
+    F("masen", "Polite negative", "ません", "Polite", [...stem("き"), seg("ません", "ません", "masen")]),
+    F("mashita", "Polite past", "ました", "Polite", [...stem("き"), seg("ました", "ました", "mashita")]),
+    F("masendeshita", "Polite past neg.", "ませんでした", "Polite", [...stem("き"), seg("ませんでした", "ませんでした", "masendeshita")]),
+    F("mashou", "Polite volitional", "ましょう", "Polite", [...stem("き"), seg("ましょう", "ましょう", "mashou")]),
 
-    F("te", "て-form", "て形", "Connective", [stem("き"), seg("て", "て", "te-plain")]),
-    F("teiru", "Progressive", "ている", "Connective", [stem("き"), seg("て", "て", "te-plain"), seg("いる", "いる", "iru")]),
-    F("ba", "Conditional", "ば形", "Connective", [stem("く"), seg("れば", "れば", "reba")]),
+    F("te", "て-form", "て形", "Connective", [...stem("き"), seg("て", "て", "te-plain")]),
+    F("teiru", "Progressive", "ている", "Connective", [...stem("き"), seg("て", "て", "te-plain"), seg("いる", "いる", "iru")]),
+    F("teimasu", "Progressive polite", "ています", "Connective", [...stem("き"), seg("て", "て", "te-plain"), seg("い", "い", "iru-stem"), seg("ます", "ます", "masu")]),
+    F("ba", "Conditional", "ば形", "Connective", [...stem("く"), seg("れば", "れば", "reba")]),
 
-    F("pot", "Potential", "可能形", "Derived", [stem("こ"), seg("られる", "られる", "rareru")]),
-    F("pass", "Passive", "受身形", "Derived", [stem("こ"), seg("られる", "られる", "rareru")]),
-    F("caus", "Causative", "使役形", "Derived", [stem("こ"), seg("させる", "させる", "saseru")]),
-    F("tai", "Want to", "たい形", "Derived", [stem("き"), seg("たい", "たい", "tai")]),
+    F("pot", "Potential", "可能形", "Derived", [...stem("こ"), seg("られる", "られる", "rareru")]),
+    F("pass", "Passive", "受身形", "Derived", [...stem("こ"), seg("られる", "られる", "rareru")]),
+    F("caus", "Causative", "使役形", "Derived", [...stem("こ"), seg("させる", "させる", "saseru")]),
+    F("tai", "Want to", "たい形", "Derived", [...stem("き"), seg("たい", "たい", "tai")]),
   ];
 }
 
 function buildIAdj(word, reading) {
-  const rD = word.slice(0, -1);
-  const rK = reading.slice(0, -1);
-  const yoi = reading === "いい" || reading === "よい";
-  const iD = yoi ? (word === "いい" ? "よ" : rD) : rD;
-  const iK = yoi ? "よ" : rK;
+  const { plain, root: iroot, yoi, sa } = iAdjParts(word, reading);
   const note = yoi ? "いい is irregular: it borrows 良い(よい) for everything except the plain non-past. よくない, よかった — never *いくない." : null;
-  const root = () => seg(rD, rK, "root");
-  const iroot = () => seg(iD, iK, "root");
   return [
-    F("dict", "Dictionary", "辞書形", "Plain", [root(), seg("い", "い", "iadj-i")]),
-    F("nai", "Negative", "くない", "Plain", [iroot(), seg("く", "く", "iadj-ku"), seg("ない", "ない", "nai-adj")], note),
-    F("ta", "Past", "かった", "Plain", [iroot(), seg("かっ", "かっ", "iadj-katta"), seg("た", "た", "ta-aux")], note),
-    F("nakatta", "Past negative", "くなかった", "Plain", [iroot(), seg("く", "く", "iadj-ku"), seg("なかっ", "なかっ", "nakatta-stem"), seg("た", "た", "ta-aux")]),
+    F("dict", "Dictionary", "辞書形", "Plain", [plain, seg("い", "い", "iadj-i")]),
+    F("nai", "Negative", "くない", "Plain", [iroot, seg("く", "く", "iadj-ku"), seg("ない", "ない", "nai-adj")], note),
+    F("ta", "Past", "かった", "Plain", [iroot, seg("かっ", "かっ", "iadj-katta"), seg("た", "た", "ta-aux")], note),
+    F("nakatta", "Past negative", "くなかった", "Plain", [iroot, seg("く", "く", "iadj-ku"), seg("なかっ", "なかっ", "nakatta-stem"), seg("た", "た", "ta-aux")]),
 
-    F("desu", "Polite", "いです", "Polite", [root(), seg("い", "い", "iadj-i"), seg("です", "です", "desu-adj")]),
-    F("kunaidesu", "Polite negative", "くないです", "Polite", [iroot(), seg("く", "く", "iadj-ku"), seg("ない", "ない", "nai-adj"), seg("です", "です", "desu-adj")]),
-    F("kattadesu", "Polite past", "かったです", "Polite", [iroot(), seg("かっ", "かっ", "iadj-katta"), seg("た", "た", "ta-aux"), seg("です", "です", "desu-adj")]),
+    F("desu", "Polite", "いです", "Polite", [plain, seg("い", "い", "iadj-i"), seg("です", "です", "desu-adj")]),
+    F("kunaidesu", "Polite negative", "くないです", "Polite", [iroot, seg("く", "く", "iadj-ku"), seg("ない", "ない", "nai-adj"), seg("です", "です", "desu-adj")]),
+    F("kattadesu", "Polite past", "かったです", "Polite", [iroot, seg("かっ", "かっ", "iadj-katta"), seg("た", "た", "ta-aux"), seg("です", "です", "desu-adj")]),
 
-    F("te", "て-form", "くて", "Connective", [iroot(), seg("く", "く", "iadj-ku"), seg("て", "て", "te-plain")]),
-    F("adv", "Adverb", "く", "Connective", [iroot(), seg("く", "く", "iadj-ku")]),
-    F("ba", "Conditional", "ければ", "Connective", [iroot(), seg("けれ", "けれ", "iadj-kere"), seg("ば", "ば", "ba")]),
-    F("sou", "Seems", "そう", "Derived", [iroot(), seg("そう", "そう", "sou")]),
+    F("te", "て-form", "くて", "Connective", [iroot, seg("く", "く", "iadj-ku"), seg("て", "て", "te-plain")]),
+    F("adv", "Adverb", "く", "Connective", [iroot, seg("く", "く", "iadj-ku")]),
+    F("ba", "Conditional", "ければ", "Connective", [iroot, seg("けれ", "けれ", "iadj-kere"), seg("ば", "ば", "ba")]),
+    F("sou", "Seems", "そう", "Derived", [iroot, ...(sa ? [seg("さ", "さ", "sou-sa")] : []), seg("そう", "そう", "sou")]),
   ];
 }
 
@@ -439,27 +537,51 @@ function build(w) {
 }
 
 /* ---------- type detection ---------- */
-const GODAN_RU = ["はいる", "はしる", "かえる", "きる", "しる", "いる", "かぎる", "へる", "ける", "しゃべる", "にぎる", "まじる", "あせる", "しめる", "すべる", "ちる", "ののしる", "うる", "とる", "のる", "こる", "ふる", "まいる", "みのる", "いじる", "ける"];
-const GODAN_KANJI = ["帰る", "入る", "走る", "切る", "知る", "要る", "限る", "減る", "蹴る", "喋る", "握る", "混じる", "焦る", "滑る", "散る", "売る", "取る", "乗る", "降る", "参る", "実る", "弄る"];
+/* A guess from the spelling, for a word typed in by hand — a dictionary hit brings
+   its own class. The kanji is asked first, because the reading alone cannot say:
+   着る and 切る are both きる. */
+const HAN = /[\u4e00-\u9fff々]/;
+
+/* One kanji with る straight after it is godan (切る, 入る, 滑る) apart from these,
+   whose whole stem is the kanji. */
+const ICHIDAN_RU = /(出来|[見観診看視着煮似居射鋳寝出得獲経干])る$/;
+/* With kana in between it is ichidan (食べる, 起きる, 信じる) apart from these. */
+const GODAN_KANA_RU = /([混交雑]じ|[蘇甦]え|[引食褒千]きちぎ|しき|りき)る$/;
+/* Written in kana there is nothing to go on but knowing the verb. きる and かえる
+   are both classes; this takes the commoner one. いる and しめる are left out for
+   the same reason: 居る and 閉める are what people mean. */
+const GODAN_RU = ["はいる", "はしる", "かえる", "きる", "しる", "かぎる", "へる", "ける", "しゃべる", "にぎる", "まじる",
+  "あせる", "すべる", "ちる", "ののしる", "まいる", "いじる", "ひねる", "うねる", "くねる", "しくじる", "かじる",
+  "ちぎる", "ねじる", "よじる", "もじる", "つねる", "なじる", "さえぎる", "よぎる", "みなぎる", "しげる", "よみがえる",
+  "ひるがえる", "くつがえる", "せびる", "びびる", "けちる", "どじる", "とちる", "いびる", "ちびる", "のめる"];
+/* Godan verbs that end in the sound する without being する. */
+const SURU_LOOKALIKE = ["こする", "さする", "ゆする", "なする", "かする", "すする", "揺する"];
+/* な-adjectives that happen to end in い. No い-adjective ends in an え-row kana
+   plus い, so きれい and せんせい are ruled out by sound; the rest need naming. */
+const NA_I = /(きれい|きらい|嫌い|さいわい|幸い)$/;
 
 function detectType(word, reading) {
-  const w = (word || "").trim();
+  const w = (word || reading || "").trim();
   const r = (reading || word || "").trim();
   if (!r) return "noun";
-  if (/する$/.test(r) && r.length >= 2) return "suru";
-  if (/来る$/.test(w) || /くる$/.test(r)) return "kuru";
+  const kana = !HAN.test(w);
+  if (/する$/.test(w) || w === "為る") return SURU_LOOKALIKE.includes(w) ? "godan" : "suru";
+  /* 作る and 送る end in the sound くる too. In kana, 来る is the one standing alone
+     or after a て-form or a particle. */
+  if (/(^|[^出])来る$|(^|[てでにとがりせ頭])くる$/.test(w)) return "kuru";
   // A word that ends in a kanji cannot be carrying an inflecting kana ending:
   // 学生 is a noun, while 高い / 行く wear their ending in the open.
-  if (w && !/[\u3040-\u30ff]$/.test(w)) return "noun";
-  if (/る$/.test(r)) {
-    if (GODAN_KANJI.some((k) => w.endsWith(k))) return "godan";
-    if (GODAN_RU.includes(r)) return "godan";
-    const pre = r.slice(-2, -1);
-    return /[えけせてねへめれげぜでべぺいきしちにひみりぎじぢびぴ]/.test(pre) ? "ichidan" : "godan";
+  if (!/[\u3040-\u30ff]$/.test(w)) return "noun";
+  if (/る$/.test(w)) {
+    if (kana) return !GODAN_RU.includes(w) && /[いきしちにひみりぎじぢびぴえけせてねへめれげぜでべぺ]る$/.test(w) ? "ichidan" : "godan";
+    if (HAN.test(w.slice(-2, -1))) return ICHIDAN_RU.test(w) && !/[^いきしちにひみりぎじぢびぴえけせてねへめれげぜでべぺ\u4e00-\u9fff]る$/.test(r) ? "ichidan" : "godan";
+    return !GODAN_KANA_RU.test(w) && /[いきしちにひみりぎじぢびぴえけせてねへめれげぜでべぺ]る$/.test(w) ? "ichidan" : "godan";
   }
-  if (/[うくぐすつぬぶむ]$/.test(r)) return "godan";
-  if (/い$/.test(r)) return "i-adj";
-  return "na-adj";
+  if (/[うくぐすつぬぶむ]$/.test(w)) return "godan";
+  if (NA_I.test(w)) return "na-adj";
+  if (/い$/.test(w) && !/[えけせてねへめれげぜでべぺ]い$/.test(w)) return "i-adj";
+  if (kana ? /[やら]か$/.test(w) : /か$/.test(w)) return "na-adj";
+  return "noun";
 }
 
 /* hint is the one-line legend shown in settings and hovered on every class chip:
@@ -537,21 +659,11 @@ const settleKana = (s) => toKana(s).replace(/んn$/i, "ん").replace(/n$/i, "ん
    い-adjective — which is what lets them chain the way real Japanese does.
    ============================================================ */
 function stems(disp, kana, cls) {
-  const rootD = disp.slice(0, -1), rootK = kana.slice(0, -1);
-  const root = seg(rootD, rootK, cls === "ichidan" ? "ichidan-stem" : "root");
-  if (cls === "godan") {
-    const g = GODAN[kana.slice(-1)];
-    if (!g) return null;
-    const irr = /行く$/.test(disp) || /いく$/.test(kana);
-    return { root, a: g.a, i: g.i, e: g.e, o: g.o, te: irr ? "って" : g.te, ta: irr ? "った" : g.ta };
-  }
-  if (cls === "ichidan") return { root, a: "", i: "", e: "", o: "", te: "て", ta: "た" };
-  if (cls === "i-adj") {
-    const yoi = kana === "いい" || kana === "よい";
-    return { root: seg(yoi && disp === "いい" ? "よ" : rootD, yoi ? "よ" : rootK, "root"), plain: root };
-  }
-  if (cls === "suru") return { base: disp.length > 2 ? [seg(disp.slice(0, -2), kana.slice(0, -2), "suru-base")] : [] };
-  if (cls === "kuru") return { kstem: (k) => seg(disp === kana ? k : disp.slice(0, -1), k, "kuru-stem") };
+  if (cls === "godan") return godanParts(disp, kana);
+  if (cls === "ichidan") return { root: seg(disp.slice(0, -1), kana.slice(0, -1), "ichidan-stem") };
+  if (cls === "i-adj") return iAdjParts(disp, kana);
+  if (cls === "suru") return suruParts(disp, kana);
+  if (cls === "kuru") return { kstem: kuruStem(disp, kana) };
   return { whole: seg(disp, kana, "root") }; // na-adj / noun
 }
 
@@ -565,7 +677,7 @@ const MODS = [
       godan: () => [k.root, S(k.a, "stem-a"), S("せる", "seru")],
       ichidan: () => [k.root, S("させる", "saseru")],
       suru: () => [...k.base, S("させる", "saseru")],
-      kuru: () => [k.kstem("こ"), S("させる", "saseru")],
+      kuru: () => [...k.kstem("こ"), S("させる", "saseru")],
     }[cls]()),
   },
   {
@@ -575,7 +687,7 @@ const MODS = [
       godan: () => [k.root, S(k.a, "stem-a"), S("れる", "reru")],
       ichidan: () => [k.root, S("られる", "rareru")],
       suru: () => [...k.base, S("さ", "suru"), S("れる", "reru")],
-      kuru: () => [k.kstem("こ"), S("られる", "rareru")],
+      kuru: () => [...k.kstem("こ"), S("られる", "rareru")],
     }[cls]()),
   },
   {
@@ -584,18 +696,18 @@ const MODS = [
     build: (k, cls) => ({
       godan: () => [k.root, S(k.e, "stem-e"), S("る", "pot-ru")],
       ichidan: () => [k.root, S("られる", "rareru")],
-      suru: () => [...k.base, S("できる", "suru")],
-      kuru: () => [k.kstem("こ"), S("られる", "rareru")],
+      suru: () => k.pot,
+      kuru: () => [...k.kstem("こ"), S("られる", "rareru")],
     }[cls]()),
   },
   {
     id: "prog", label: "Progressive", jp: "ている", hint: "in progress, or the resulting state",
     from: ["godan", "ichidan", "suru", "kuru"], to: "ichidan",
     build: (k, cls) => ({
-      godan: () => [k.root, S(k.te, "te-onbin"), S("いる", "iru")],
+      godan: () => [k.teRoot, S(k.te, "te-onbin"), S("いる", "iru")],
       ichidan: () => [k.root, S("て", "te-plain"), S("いる", "iru")],
       suru: () => [...k.base, S("し", "suru"), S("て", "te-plain"), S("いる", "iru")],
-      kuru: () => [k.kstem("き"), S("て", "te-plain"), S("いる", "iru")],
+      kuru: () => [...k.kstem("き"), S("て", "te-plain"), S("いる", "iru")],
     }[cls]()),
   },
   {
@@ -605,17 +717,17 @@ const MODS = [
       godan: () => [k.root, S(k.i, "stem-i"), S("たい", "tai")],
       ichidan: () => [k.root, S("たい", "tai")],
       suru: () => [...k.base, S("し", "suru"), S("たい", "tai")],
-      kuru: () => [k.kstem("き"), S("たい", "tai")],
+      kuru: () => [...k.kstem("き"), S("たい", "tai")],
     }[cls]()),
   },
   {
     id: "neg", label: "Negative", jp: "否定", hint: "not — the result inflects as an い-adjective",
     from: ["godan", "ichidan", "suru", "kuru", "i-adj", "na-adj", "noun"], to: "i-adj",
     build: (k, cls) => ({
-      godan: () => [k.root, S(k.a, "stem-a"), S("ない", "nai")],
+      godan: () => [...k.neg, S("ない", "nai")],
       ichidan: () => [k.root, S("ない", "nai")],
-      suru: () => [...k.base, S("し", "suru"), S("ない", "nai")],
-      kuru: () => [k.kstem("こ"), S("ない", "nai")],
+      suru: () => [...k.neg, S("ない", "nai")],
+      kuru: () => [...k.kstem("こ"), S("ない", "nai")],
       "i-adj": () => [k.root, S("く", "iadj-ku"), S("ない", "nai-adj")],
       "na-adj": () => [k.whole, S("じゃない", "janai")],
       noun: () => [k.whole, S("じゃない", "janai")],
@@ -625,10 +737,10 @@ const MODS = [
     id: "past", label: "Past", jp: "過去", hint: "completed",
     from: ["godan", "ichidan", "suru", "kuru", "i-adj", "na-adj", "noun"], to: "closed",
     build: (k, cls) => ({
-      godan: () => [k.root, S(k.ta, "ta-onbin")],
+      godan: () => [k.teRoot, S(k.ta, "ta-onbin")],
       ichidan: () => [k.root, S("た", "ta-plain")],
       suru: () => [...k.base, S("し", "suru"), S("た", "ta-plain")],
-      kuru: () => [k.kstem("き"), S("た", "ta-plain")],
+      kuru: () => [...k.kstem("き"), S("た", "ta-plain")],
       "i-adj": () => [k.root, S("かっ", "iadj-katta"), S("た", "ta-aux")],
       "na-adj": () => [k.whole, S("だった", "datta")],
       noun: () => [k.whole, S("だった", "datta")],
@@ -638,10 +750,10 @@ const MODS = [
     id: "polite", label: "Polite", jp: "丁寧", hint: "polite register — closes the chain",
     from: ["godan", "ichidan", "suru", "kuru", "i-adj", "na-adj", "noun"], to: "closed",
     build: (k, cls) => ({
-      godan: () => [k.root, S(k.i, "stem-i"), S("ます", "masu")],
+      godan: () => [k.root, S(k.pol, "stem-i"), S("ます", "masu")],
       ichidan: () => [k.root, S("ます", "masu")],
       suru: () => [...k.base, S("し", "suru"), S("ます", "masu")],
-      kuru: () => [k.kstem("き"), S("ます", "masu")],
+      kuru: () => [...k.kstem("き"), S("ます", "masu")],
       "i-adj": () => [k.plain, S("い", "iadj-i"), S("です", "desu-adj")],
       "na-adj": () => [k.whole, S("です", "desu")],
       noun: () => [k.whole, S("です", "desu")],
@@ -651,10 +763,10 @@ const MODS = [
     id: "te", label: "て-form", jp: "て形", hint: "joins to the next clause",
     from: ["godan", "ichidan", "suru", "kuru", "i-adj", "na-adj", "noun"], to: "closed",
     build: (k, cls) => ({
-      godan: () => [k.root, S(k.te, "te-onbin")],
+      godan: () => [k.teRoot, S(k.te, "te-onbin")],
       ichidan: () => [k.root, S("て", "te-plain")],
       suru: () => [...k.base, S("し", "suru"), S("て", "te-plain")],
-      kuru: () => [k.kstem("き"), S("て", "te-plain")],
+      kuru: () => [...k.kstem("き"), S("て", "te-plain")],
       "i-adj": () => [k.root, S("く", "iadj-ku"), S("て", "te-plain")],
       "na-adj": () => [k.whole, S("で", "de-conj")],
       noun: () => [k.whole, S("で", "de-conj")],
@@ -662,9 +774,31 @@ const MODS = [
   },
 ];
 
+/* Each derived verb goes on once, and a potential takes nothing derived on top:
+   食べていている, 食べられられる and 話せたい are what tapping a button twice used to
+   build. Keyed by what is already in the chain. */
+const NOT_AFTER = {
+  caus: ["caus"],
+  pass: ["caus", "pass", "pot"],
+  pot: ["caus", "pass", "pot", "tai"],
+  prog: ["caus", "pass", "prog"],
+};
+/* The form each derived modifier starts from, so a verb without the form (ある has
+   no ている) is not offered the modifier either. */
+const MOD_FORM = { caus: "caus", pass: "pass", pot: "pot", prog: "teiru" };
+
+/** The modifiers that can still go on top of this state. */
+function stackMods(state) {
+  return MODS.filter((m) => m.from.includes(state.cls)
+    && !state.omit.includes(m.id)
+    && !state.chain.some((id) => NOT_AFTER[id]?.includes(m.id)));
+}
+
 function stackInit(w) {
-  const f = conjugate(w).find((x) => x.id === "dict");
-  return { segs: f ? f.segs : [], cls: w.type, chain: [] };
+  const forms = conjugate(w);
+  const f = forms.find((x) => x.id === "dict");
+  const omit = Object.keys(MOD_FORM).filter((id) => !forms.some((x) => x.id === MOD_FORM[id]));
+  return { segs: f ? f.segs : [], cls: w.type, chain: [], omit };
 }
 
 /** How many trailing characters a modifier consumes from the current form. */
@@ -687,8 +821,8 @@ function trimSegs(segs, n) {
 }
 
 function stackApply(state, modId) {
-  const mod = MODS.find((m) => m.id === modId);
-  if (!mod || !mod.from.includes(state.cls)) return state;
+  const mod = stackMods(state).find((m) => m.id === modId);
+  if (!mod) return state;
   const disp = state.segs.map((s) => s.text).join("");
   const kana = state.segs.map((s) => s.kana).join("");
   const k = stems(disp, kana, state.cls);
@@ -712,6 +846,7 @@ function stackApply(state, modId) {
     segs: spliceable ? [...prev, ...segs.slice(1)] : segs,
     cls: mod.to,
     chain: [...state.chain, modId],
+    omit: [], // the result is a regular verb or adjective, whatever it was built from
   };
 }
 
@@ -751,6 +886,8 @@ function columns(text, kana, mode) {
  *  `reserve` keeps the furigana line's height even when there is nothing to put
  *  in it, so a row of tiles keeps one shared baseline. */
 
+/* Spelling that varies between romanisations is folded together. Vowel length is
+   not: きて is a word, and it is not 聞いて. */
 function loose(str) {
   let s = (str || "").toLowerCase().trim();
   s = s.replace(/ā/g, "aa").replace(/ī/g, "ii").replace(/ū/g, "uu").replace(/ē/g, "ee").replace(/ō/g, "ou");
@@ -761,18 +898,33 @@ function loose(str) {
        .replace(/ji/g, "zi").replace(/j/g, "zy")
        .replace(/fu/g, "hu")
        .replace(/nb/g, "mb").replace(/np/g, "mp")
-       .replace(/oo/g, "o").replace(/ou/g, "o").replace(/uu/g, "u").replace(/ee/g, "e").replace(/ii/g, "i");
+       .replace(/deha/g, "dewa") // では, typed the way it is said
+       .replace(/oo/g, "ou"); // おお and おう are the same sound, and ō is both
   return s;
 }
+const sound = (kana) => loose(romaji(kana));
 const formText = (f) => f.segs.map((s) => s.text).join("");
 const formKana = (f) => f.segs.map((s) => s.kana).join("");
+
+/* Other ways to say the same form. じゃない is ではない contracted, and either polite
+   negative is the polite negative — the app writes one, a textbook may teach the
+   other. Matched on the ending, so whatever comes in front still has to be right. */
+const SAME_FORM = {
+  janai: ["じゃない", "ではない"],
+  jaarimasen: ["じゃありません", "ではありません", "じゃないです", "ではないです"],
+  kunaidesu: ["くないです", "くありません"],
+};
 
 function answerMatches(input, form) {
   const raw = (input || "").trim();
   if (!raw) return false;
-  if (raw === formText(form) || raw === formKana(form)) return true;
-  const want = loose(romaji(formKana(form)));
-  return want.length > 0 && loose(romaji(raw)) === want;
+  const [own, ...others] = SAME_FORM[form.id] || [""];
+  const spellings = (str) => [str, ...others.map((o) => str.slice(0, -own.length) + o)];
+  if ([formText(form), formKana(form)].flatMap(spellings).includes(raw)) return true;
+  /* Romaji as typed, and as the kana keyboard reads it: "bi-ru" needs the keyboard
+     to become a long vowel, "kyandii" is ぢ to it and only right as it stands. */
+  const said = [sound(raw), sound(settleKana(raw))].filter(Boolean);
+  return spellings(formKana(form)).some((k) => said.includes(sound(k)));
 }
 
 /** Deterministic order from a seed — options must not reshuffle on re-render. */
@@ -860,10 +1012,13 @@ export {
   teRule,
   stackInit,
   stackApply,
+  stackMods,
   trimSegs,
   splitFurigana,
   columns,
   loose,
+  sound,
+  SURU_GODAN,
   formText,
   formKana,
   answerMatches,

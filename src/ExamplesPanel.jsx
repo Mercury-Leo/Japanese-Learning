@@ -3,6 +3,7 @@ import { useState, useMemo } from "react";
 import { C, MINCHO, T, JP, S } from "./theme.js";
 import { conjugate, formText } from "./engine.js";
 import { fetchExamples } from "./api.js";
+import { Mixed } from "./ui.jsx";
 import Say from "./Say.jsx";
 
 /* ============================================================
@@ -44,7 +45,7 @@ function ExamplesPanel({ word, script, onSave, settings }) {
     <section className="kd-panel-sub" style={{ marginTop: S[5] }}>
       <div className="kd-head">
         <span className="kd-micro">In context</span>
-        <span style={{ fontFamily: MINCHO, fontSize: T.sm, color: C.muted }}>例文</span>
+        <span lang="ja" style={{ fontFamily: MINCHO, fontSize: T.sm, color: C.muted }}>例文</span>
         <span className="kd-rail" />
         <button className="kd-btn kd-act" onClick={run} disabled={busy}
           style={{ color: busy ? C.rule : C.aux, cursor: busy ? "default" : "pointer" }}>
@@ -56,7 +57,7 @@ function ExamplesPanel({ word, script, onSave, settings }) {
 
       {list.length === 0 && !err && (
         <div style={{ fontSize: T.sm, color: C.muted, lineHeight: 1.6 }}>
-          A conjugation table doesn't tell you when to use て over たら. Pull a few sentences and each form gets a situation attached to it.
+          <Mixed>A conjugation table doesn't tell you when to use て over たら. Pull a few sentences and each form gets a situation attached to it.</Mixed>
         </div>
       )}
 
@@ -67,14 +68,14 @@ function ExamplesPanel({ word, script, onSave, settings }) {
             <div key={i} style={{ borderLeft: "3px solid " + C.ruleSoft, paddingLeft: S[3] }}>
               {f && (
                 <div className="kd-micro" style={{ letterSpacing: ".14em", color: C.aux, marginBottom: S[1] }}>
-                  USES {f.label.toUpperCase()}
+                  USES <Mixed>{f.label.toUpperCase()}</Mixed>
                 </div>
               )}
               {script !== "kana" && (
-                <div style={{ fontFamily: MINCHO, fontSize: T.fine, color: C.muted, letterSpacing: ".04em" }}>{e.kana}</div>
+                <div lang="ja" style={{ fontFamily: MINCHO, fontSize: T.fine, color: C.muted, letterSpacing: ".04em" }}>{e.kana}</div>
               )}
               <div style={{ display: "flex", alignItems: "flex-start", gap: S[1] }}>
-                <div style={{ fontFamily: MINCHO, fontSize: JP.sm, lineHeight: 1.55, flex: 1 }}>
+                <div lang="ja" style={{ fontFamily: MINCHO, fontSize: JP.sm, lineHeight: 1.55, flex: 1 }}>
                   {script === "kana" ? e.kana : e.ja}
                 </div>
                 <Say text={e.kana} label="Play sentence" enabled={settings.show.audio} />

@@ -4,6 +4,7 @@ import { CHARTS, GAP, GROUPS, cell, chartItems, read } from "./charts.js";
 import { speak } from "./speech.js";
 import Say from "./Say.jsx";
 import ChartQuiz from "./ChartQuiz.jsx";
+import { Mixed } from "./ui.jsx";
 
 /* Renders the tables in charts.js. Two shapes: a list of [kanji, reading, gloss]
    rows, and a matrix for the sets where the grid itself is the lesson — counter
@@ -34,9 +35,9 @@ const STUCK = { position: "sticky", left: 0, background: C.ground, borderRight: 
    rubied over itself is just a smaller duplicate. */
 function Ja({ ja, kana, irr, size = JP.sm }) {
   const tint = irr ? C.stem : undefined;
-  if (!ja || ja === kana) return <span style={{ fontFamily: MINCHO, fontSize: size, color: tint }}>{kana}</span>;
+  if (!ja || ja === kana) return <span lang="ja" style={{ fontFamily: MINCHO, fontSize: size, color: tint }}>{kana}</span>;
   return (
-    <span style={{ fontFamily: MINCHO, fontSize: size, color: tint }}>
+    <span lang="ja" style={{ fontFamily: MINCHO, fontSize: size, color: tint }}>
       <ruby>{ja}<rt style={{ fontFamily: MINCHO, fontSize: T.micro, color: irr ? C.stem : C.muted }}>{kana}</rt></ruby>
     </span>
   );
@@ -58,7 +59,7 @@ function ListChart({ rows, audio }) {
               <td style={{ ...CELL, fontFamily: MONO, fontSize: T.fine, color: C.muted, letterSpacing: ".05em", width: "30%" }}>
                 <span style={irrStyle(irr)}>{read(kana)}</span>
               </td>
-              <td style={{ ...CELL, fontSize: T.base }}>{en}</td>
+              <td style={{ ...CELL, fontSize: T.base }}><Mixed>{en}</Mixed></td>
               <td style={{ ...CELL, paddingRight: 0, width: 34, textAlign: "right" }}>
                 <Say text={kana} label={"Play " + ja} enabled={audio} />
               </td>
@@ -93,7 +94,7 @@ function GridChart({ cols, rows, audio }) {
             <th style={{ ...STUCK, zIndex: 2 }} />
             {cols.map((n) => (
               <th key={n} scope="col" className="kd-micro" style={{ ...CELL, textAlign: "left", fontWeight: 400 }}>
-                {n}
+                <Mixed>{n}</Mixed>
               </th>
             ))}
           </tr>
@@ -102,8 +103,8 @@ function GridChart({ cols, rows, audio }) {
           {rows.map((r) => (
             <tr key={r.k} style={{ borderTop: "1px solid " + C.ruleSoft }}>
               <th scope="row" style={{ ...CELL, ...STUCK, zIndex: 1, textAlign: "left", fontWeight: 400, whiteSpace: "nowrap" }}>
-                <span style={{ fontFamily: MINCHO, fontSize: JP.sm }}>{r.k}</span>
-                <span className="kd-micro" style={{ marginLeft: S[2] }}>{r.gloss}</span>
+                <span lang="ja" style={{ fontFamily: MINCHO, fontSize: JP.sm }}>{r.k}</span>
+                <span className="kd-micro" style={{ marginLeft: S[2] }}><Mixed>{r.gloss}</Mixed></span>
               </th>
               {r.cells.map((raw, i) => {
                 /* A hole in the grid, left blank: the 五十音 has no やぃ and no
@@ -126,6 +127,34 @@ function GridChart({ cols, rows, audio }) {
         </tbody>
       </table>
     </div>
+  );
+}
+
+/** One table under its heading, or its drill in place of it. */
+export function Chart({ chart: c, audio, quizzing, onQuiz }) {
+  return (
+    <section style={{ marginBottom: S[6] }}>
+      <div className="kd-head">
+        <span className="kd-micro"><Mixed>{c.title}</Mixed></span>
+        <span lang="ja" style={{ fontFamily: MINCHO, fontSize: T.sm, color: C.muted }}>{c.jp}</span>
+        <span className="kd-rail" />
+        <button className="kd-btn kd-act" onClick={() => onQuiz(quizzing ? null : c.title)}>
+          {quizzing ? "Close" : "Quiz"}
+        </button>
+      </div>
+
+      {quizzing ? (
+        <ChartQuiz items={chartItems(c)} audio={audio} onClose={() => onQuiz(null)} />
+      ) : (
+        <>
+          {c.cols
+            ? <GridChart cols={c.cols} rows={c.rows} audio={audio} />
+            : <ListChart rows={c.rows} audio={audio} />}
+
+          <div className="kd-note" style={{ marginTop: S[3] }}><Mixed>{c.note}</Mixed></div>
+        </>
+      )}
+    </section>
   );
 }
 
@@ -188,33 +217,9 @@ export default function ChartsView({ audio = true }) {
           {audio && " Readings play on tap: the button on a list row, the cell itself in a grid."}
         </div>
 
-        {charts.map((c) => {
-          const on = quiz === c.title;
-          return (
-            <section key={c.title} style={{ marginBottom: S[6] }}>
-              <div className="kd-head">
-                <span className="kd-micro">{c.title}</span>
-                <span style={{ fontFamily: MINCHO, fontSize: T.sm, color: C.muted }}>{c.jp}</span>
-                <span className="kd-rail" />
-                <button className="kd-btn kd-act" onClick={() => setQuiz(on ? null : c.title)}>
-                  {on ? "Close" : "Quiz"}
-                </button>
-              </div>
-
-              {on ? (
-                <ChartQuiz items={chartItems(c)} audio={audio} onClose={() => setQuiz(null)} />
-              ) : (
-                <>
-                  {c.cols
-                    ? <GridChart cols={c.cols} rows={c.rows} audio={audio} />
-                    : <ListChart rows={c.rows} audio={audio} />}
-
-                  <div className="kd-note" style={{ marginTop: S[3] }}>{c.note}</div>
-                </>
-              )}
-            </section>
-          );
-        })}
+        {charts.map((c) => (
+          <Chart key={c.title} chart={c} audio={audio} quizzing={quiz === c.title} onQuiz={setQuiz} />
+        ))}
         </>
       )}
     </div>

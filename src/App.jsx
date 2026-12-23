@@ -1,17 +1,18 @@
 /* The shell: what is loaded, what is on screen, and the deck view itself.
    Everything else is a component file — see ui.jsx for the shared parts. */
 import { useState, useEffect, useMemo } from "react";
-import { Plus, Trash2, X, Search, Settings as Cog } from "lucide-react";
+import { Plus, X, Search, Settings as Cog } from "lucide-react";
 
 import { C, ROLE_COLOR, MINCHO, SANS, MONO, T, JP, RUBY, S, P, applyTheme } from "./theme.js";
 import { APP_CSS } from "./app-css.js";
-import { storage, KEY, SKEY, GKEY, PKEY, readTheme, writeTheme, readSeenVersion, writeSeenVersion, readBriefAt, writeBriefAt } from "./storage.js";
+import { storage, shelf, saveFile, KEY, DKEY, SKEY, GKEY, PKEY, readTheme, writeTheme, readSeenVersion, writeSeenVersion, readBriefAt, writeBriefAt } from "./storage.js";
 import { EMPTY, record, mergeStats, mergeStored } from "./stats.js";
+import { readDeck, deckFile } from "./deck.js";
 import { useSpeechStatus, setAudioReporter } from "./speech.js";
 import { warmDict } from "./api.js";
-import { romaji, conjugate, TYPES, typeLabel, GROUPS, SEED, FORM_HINT } from "./engine.js";
+import { romaji, conjugate, formText, TYPES, GROUPS, SEED, FORM_HINT } from "./engine.js";
 import { DEFAULTS, mergeSettings, visibleForms, wordInScope, SCRIPTS } from "./settings.js";
-import { Word, Ladder, Strip, Chip, ConfirmModal, WhatsNew, Brief } from "./ui.jsx";
+import { Mixed, Word, Ladder, Strip, Chip, DeckRow, Notice, ConfirmModal, WhatsNew, Brief } from "./ui.jsx";
 import AddWord from "./AddWord.jsx";
 import DeckTools from "./DeckTools.jsx";
 import StackPanel from "./StackPanel.jsx";
@@ -30,6 +31,14 @@ export default function App() {
   const [words, setWords] = useState([]);
   const [stats, setStats] = useState(EMPTY);
   const [ready, setReady] = useState(false);
+  /* What went wrong with this device's copy of the deck, if anything did.
+     `damaged` is the text of a deck that would not read back; `canSave` goes false
+     when writing would destroy it; `unsaved` is a write that did not land. All
+     three used to pass in silence, which is how a deck got lost. */
+  const [damaged, setDamaged] = useState(null);
+  const [dropCopy, setDropCopy] = useState(false);
+  const [canSave, setCanSave] = useState(true);
+  const [unsaved, setUnsaved] = useState(false);
   const [selId, setSelId] = useState(null);
   const [query, setQuery] = useState("");
   const [formId, setFormId] = useState("masu");
@@ -77,11 +86,7 @@ export default function App() {
   useEffect(() => {
     let alive = true;
     (async () => {
-      let loaded = null;
-      try {
-        const r = await storage.get(KEY);
-        loaded = JSON.parse(r.value);
-      } catch { loaded = null; }
+      const deck = readDeck(shelf);
       let pref = null;
       try {
         const p = await storage.get(SKEY);
@@ -96,7 +101,10 @@ export default function App() {
         setStats(mergeStored(JSON.parse(p.value)));
       } catch { /* first run — EMPTY stands */ }
       if (!alive) return;
-      const list = Array.isArray(loaded) && loaded.length ? loaded : SEED;
+      const list = deck.words ?? SEED;
+      setDamaged(deck.damaged);
+      setCanSave(deck.canSave);
+      setUnsaved(!deck.canSave);
       setWords(list);
       setSelId(list[0]?.id ?? null);
       if (SCRIPTS.some((s) => s.id === pref)) setScript(pref);
@@ -106,11 +114,11 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || !canSave) return;
     (async () => {
-      try { await storage.set(KEY, JSON.stringify(words)); } catch { /* session-only */ }
+      try { await storage.set(KEY, JSON.stringify(words)); setUnsaved(false); } catch { setUnsaved(true); }
     })();
-  }, [words, ready]);
+  }, [words, ready, canSave]);
 
   useEffect(() => {
     if (!ready) return;
@@ -289,6 +297,15 @@ export default function App() {
     setWords((ws) => ws.map((w) => (w.id === id ? { ...w, type: t } : w)));
   }
 
+  /** The learner has the original, or does not want it. Either way the device's
+   *  copy goes, and saving is safe again. */
+  function forgetDamaged() {
+    try { shelf.removeItem(DKEY); } catch { /* nothing was kept */ }
+    setDamaged(null);
+    setDropCopy(false);
+    setCanSave(true);
+  }
+
   const godanRow = selected?.type === "godan" ? (selected.reading || selected.word).slice(-1) : null;
   const ladderActive = activeSeg && activeSeg.role === "stem" ? activeSeg.kana : null;
 
@@ -309,7 +326,7 @@ export default function App() {
           <div style={{ display: "flex", alignItems: "center", gap: S[3] }}>
             {/* Title and tagline share a baseline. */}
             <div style={{ display: "flex", alignItems: "baseline", gap: S[3], minWidth: 0, marginRight: "auto" }}>
-              <div style={{ fontFamily: MINCHO, fontSize: 26, letterSpacing: ".08em", lineHeight: 1 }}>言葉帳</div>
+              <div lang="ja" style={{ fontFamily: MINCHO, fontSize: 26, letterSpacing: ".08em", lineHeight: 1 }}>言葉帳</div>
               <div className="kd-tagline kd-micro" style={{ letterSpacing: ".22em" }}>
                 Kotoba-chō · word deck &amp; morphology
               </div>
@@ -346,6 +363,37 @@ export default function App() {
           </div>
         </div>
       </header>
+
+      {(damaged || unsaved) && (
+        <div style={{ maxWidth: 1120, margin: "0 auto", padding: S[4] + "px " + S[4] + "px 0", display: "grid", gap: S[2] }}>
+          {damaged && (
+            <Notice title="Deck damaged" actions={[
+              ["Save the original", () => saveFile("kotoba-deck-original.txt", damaged, "text/plain")],
+              ["Delete it", () => setDropCopy(true)],
+            ]}>
+              Part of your saved deck couldn't be read, so some words may be missing.
+              Every entry that could be read is here, and the original text is kept on this device.
+            </Notice>
+          )}
+          {unsaved && (
+            <Notice title="Not saved" actions={[["Export the deck", () => saveFile("kotoba-deck.json", deckFile(words, stats))]]}>
+              Changes to your deck aren't being saved on this device. Its storage is full or blocked.
+              Export the deck before you close this page.
+            </Notice>
+          )}
+        </div>
+      )}
+
+      {dropCopy && (
+        <ConfirmModal
+          eyebrow="Deck damaged"
+          body="This deletes the original text of your damaged deck from this device. The words in your deck now stay as they are."
+          confirmLabel="Delete"
+          cancelLabel="Keep it"
+          onConfirm={forgetDamaged}
+          onCancel={() => setDropCopy(false)}
+        />
+      )}
 
       {pendingLeave && (
         <ConfirmModal
@@ -409,7 +457,7 @@ export default function App() {
             <button className="kd-btn" onClick={() => setBriefOpen(true)}
               style={{ width: "100%", marginBottom: S[3], background: C.panel, border: "1px solid " + C.stem,
                        color: C.ink, padding: P.wide, fontSize: T.sm, textAlign: "left" }}>
-              <span style={{ fontFamily: MINCHO, color: C.stem, marginRight: S[2] }}>新</span>
+              <span lang="ja" style={{ fontFamily: MINCHO, color: C.stem, marginRight: S[2] }}>新</span>
               {briefN} new word{briefN === 1 ? "" : "s"} since your last brief
             </button>
           )}
@@ -431,7 +479,7 @@ export default function App() {
           <div className="kd-list" style={{ border: "1px solid " + C.rule, background: C.panel }}>
             {filtered.length === 0 && (
               <div className="kd-empty" style={{ padding: S[5], textAlign: "center" }}>
-                <div style={{ fontFamily: MINCHO, fontSize: JP.display, color: C.rule, marginBottom: S[2] }}>空</div>
+                <div lang="ja" style={{ fontFamily: MINCHO, fontSize: JP.display, color: C.rule, marginBottom: S[2] }}>空</div>
                 <div style={{ fontSize: T.sm, color: C.muted, lineHeight: 1.6 }}>
                   {words.length === 0
                     ? "The deck is empty. Add a word and the breakdown builds itself."
@@ -470,29 +518,9 @@ export default function App() {
                 );
               }
               return (
-                <div key={w.id} className="kd-row"
-                  onClick={() => { setSelId(w.id); setPendingDelete(null); revealStage(); }}
-                  style={{
-                    display: "flex", alignItems: "center", gap: S[3], padding: P.row, cursor: "pointer",
-                    borderBottom: "1px solid " + C.ruleSoft,
-                    borderLeft: "3px solid " + (on ? C.stem : "transparent"),
-                    background: on ? C.panelAlt : "transparent",
-                  }}>
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div style={{ fontFamily: MINCHO, fontSize: JP.md }}>
-                      <Word text={w.word} kana={w.reading} mode={script} ruby={RUBY.sm} rubyColor={on ? C.stem : C.muted} />
-                    </div>
-                    <div style={{ fontFamily: MONO, fontSize: T.micro, color: C.muted, letterSpacing: ".05em", marginTop: 1 }}>
-                      {romaji(w.reading)} · {typeLabel(w.type)}
-                    </div>
-                    {w.meaning && <div style={{ fontSize: T.fine, color: C.muted, marginTop: 2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{w.meaning}</div>}
-                  </div>
-                  <button className="kd-btn kd-del" title={"Delete " + w.word}
-                    onClick={(e) => { e.stopPropagation(); setPendingDelete(w.id); }}
-                    style={{ padding: S[1] + 2, margin: -2, lineHeight: 0 }}>
-                    <Trash2 size={13} />
-                  </button>
-                </div>
+                <DeckRow key={w.id} word={w} on={on} script={script}
+                  onOpen={() => { setSelId(w.id); setPendingDelete(null); revealStage(); }}
+                  onDelete={() => setPendingDelete(w.id)} />
               );
             })}
           </div>
@@ -543,7 +571,7 @@ export default function App() {
                   <>
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: S[3], marginBottom: S[4], flexWrap: "wrap" }}>
                       <div className="kd-micro">
-                        {form.label} <span style={{ fontFamily: MINCHO, letterSpacing: 0, textTransform: "none" }}>{form.jp}</span>
+                        <Mixed>{form.label}</Mixed> <span lang="ja" style={{ fontFamily: MINCHO, letterSpacing: 0, textTransform: "none" }}>{form.jp}</span>
                       </div>
                       <div style={{ display: "flex", alignItems: "center", gap: S[1] }}>
                         {settings.show.romaji && (
@@ -582,14 +610,14 @@ export default function App() {
                               <span style={{ fontFamily: MINCHO, fontSize: JP.sm, color: ROLE_COLOR[activeSeg.role] }}>
                                 <Word text={activeSeg.text} kana={activeSeg.kana} mode={script} ruby={RUBY.sm} rubyColor={ROLE_COLOR[activeSeg.role]} />
                               </span>
-                              <span style={{ fontSize: T.base, fontWeight: 600 }}>{activeSeg.title}</span>
+                              <span style={{ fontSize: T.base, fontWeight: 600 }}><Mixed>{activeSeg.title}</Mixed></span>
                             </div>
-                            <div style={{ fontSize: T.base, lineHeight: 1.65, color: C.body }}>{activeSeg.body}</div>
+                            <div style={{ fontSize: T.base, lineHeight: 1.65, color: C.body }}><Mixed>{activeSeg.body}</Mixed></div>
                           </div>
                           {settings.show.ladder && godanRow && ladderActive && (
                             <div>
                               <div className="kd-micro" style={{ letterSpacing: ".16em", marginBottom: S[1] }}>
-                                五段 · FIVE ROWS OF {romaji(godanRow).toUpperCase()}
+                                <Mixed>五段 · FIVE ROWS OF {romaji(godanRow).toUpperCase()}</Mixed>
                               </div>
                               <Ladder row={godanRow} active={ladderActive} />
                             </div>
@@ -604,7 +632,7 @@ export default function App() {
                       {form.note && (
                         <div className="kd-note" style={{ marginTop: S[3], borderLeftColor: C.extra }}>
                           <span className="kd-micro" style={{ letterSpacing: ".16em", color: C.extra }}>IRREGULAR</span>
-                          <div style={{ fontSize: T.base, lineHeight: 1.6, marginTop: S[1] }}>{form.note}</div>
+                          <div style={{ fontSize: T.base, lineHeight: 1.6, marginTop: S[1] }}><Mixed>{form.note}</Mixed></div>
                         </div>
                       )}
                     </div>
@@ -643,14 +671,18 @@ export default function App() {
                                 color: on ? C.panel : C.ink,
                                 padding: P.chip, textAlign: "left", minWidth: 84,
                               }}>
-                              <div style={{ fontFamily: MINCHO, fontSize: JP.sm, display: "flex", alignItems: "flex-end" }}>
+                              {/* One Word per morpheme, for the furigana's sake; heard as one word. */}
+                              <div lang="ja" style={{ fontFamily: MINCHO, fontSize: JP.sm, display: "flex", alignItems: "flex-end", position: "relative" }}>
+                                <span className="kd-sr">{formText(f)}</span>
                                 {f.segs.map((s, i) => (
-                                  <Word key={i} text={s.text} kana={s.kana} mode={script} ruby={RUBY.sm}
-                                    rubyColor={on ? C.onInkDim : C.muted} />
+                                  <span key={i} aria-hidden="true">
+                                    <Word text={s.text} kana={s.kana} mode={script} ruby={RUBY.sm}
+                                      rubyColor={on ? C.onInkDim : C.muted} />
+                                  </span>
                                 ))}
                               </div>
                               <div style={{ fontFamily: MONO, fontSize: T.micro, letterSpacing: ".08em", marginTop: 2, color: on ? C.onInkDim : C.muted }}>
-                                {f.label.toUpperCase()}
+                                <Mixed>{f.label.toUpperCase()}</Mixed>
                               </div>
                             </button>
                           );

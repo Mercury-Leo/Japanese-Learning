@@ -1,0 +1,28 @@
+# Runs on every pull request, so a broken change is caught before it is merged.
+# pages.yml runs the same steps again on main, because that is what it publishes.
+# Keep the Node version the same in both.
+name: Test
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+# A new push to the same pull request makes the run before it pointless.
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
